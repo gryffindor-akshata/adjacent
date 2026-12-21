@@ -8,9 +8,9 @@ A connector for Claude and ChatGPT that introduces founders who are exploring th
 
 ## Status
 
-Milestone 2 of 7. All nine tools are implemented and tested against an in-process Postgres.
-The deployed Worker still exposes no tools: every tool acts for a signed-in user, and sign-in
-is milestone 3.
+Milestone 3 of 7. Sign-in works end to end in tests and all nine tools are served to signed-in
+users. Embeddings, model re-ranking, email and moderation are not wired yet, so a saved card
+stays `pending` and no introduction can be sent. See [`SETUP.md`](SETUP.md) to run and deploy.
 
 ## Layout
 

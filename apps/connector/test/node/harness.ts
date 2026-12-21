@@ -67,12 +67,18 @@ export async function createWorld() {
 
   let now = new Date("2027-01-10T12:00:00Z");
   const outbox: Email[] = [];
+  const revoked: string[] = [];
   const embedder = new HashingEmbedder();
   const moderator = new ScriptedModerator();
   const holder: { ranker: Ranker } = { ranker: new TemplateRanker() };
 
   const deps: Deps = {
     db: db as unknown as Db,
+    sessions: {
+      async revokeAll(userId) {
+        revoked.push(userId);
+      },
+    },
     embedder,
     moderator,
     ranker: { rank: (caller, candidates) => holder.ranker.rank(caller, candidates) },
@@ -88,6 +94,7 @@ export async function createWorld() {
     db,
     deps,
     outbox,
+    revoked,
     embedder,
     moderator,
     setRanker(ranker: Ranker) {
@@ -101,6 +108,7 @@ export async function createWorld() {
         sql`truncate users, cards, impressions, intros, blocks, reports, rerank_cache, events restart identity cascade`,
       );
       outbox.length = 0;
+      revoked.length = 0;
       embedder.failing = false;
       moderator.failing = false;
       moderator.verdict = { allow: true };

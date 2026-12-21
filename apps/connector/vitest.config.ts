@@ -8,7 +8,19 @@ export default defineConfig({
   test: {
     projects: [
       {
-        plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
+        plugins: [
+          cloudflareTest({
+            wrangler: { configPath: "./wrangler.jsonc" },
+            // Stand-ins for the secrets that `wrangler secret put` sets in real environments.
+            miniflare: {
+              bindings: {
+                GOOGLE_CLIENT_ID: "test-google-client-id",
+                GOOGLE_CLIENT_SECRET: "test-google-client-secret",
+                CONSENT_SECRET: "test-consent-secret-0123456789abcdef0123456789",
+              },
+            },
+          }),
+        ],
         test: { name: "worker", include: ["test/worker/**/*.test.ts"] },
       },
       {

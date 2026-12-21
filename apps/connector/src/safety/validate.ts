@@ -65,3 +65,18 @@ export function validateText(raw: string, rule: TextRule): TextResult {
   }
   return { ok: true, value };
 }
+
+/**
+ * Reduces a name from an identity provider to something safe to show other
+ * users outside the untrusted block: letters, spaces, hyphens and apostrophes
+ * only, at most 40 characters. A Google profile name is chosen by its owner,
+ * so it gets the same suspicion as any other user-written text.
+ */
+export function sanitiseName(raw: string | undefined, fallback: string): string {
+  const cleaned = normalise(raw ?? "")
+    .replace(/[^\p{L}\p{M} '\u2019-]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const clipped = [...cleaned].slice(0, 40).join("").trim();
+  return /\p{L}/u.test(clipped) ? clipped : fallback;
+}

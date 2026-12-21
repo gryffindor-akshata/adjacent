@@ -13,23 +13,38 @@
     "MCP_RESOURCE": "http://localhost:8787/mcp",
     "ENVIRONMENT": "development"
   },
-  // Bindings are added in the milestone that first uses them, with real IDs
-  // from SETUP.md: OAUTH_KV (M3), HYPERDRIVE (M2), queues and AI (M4/M5),
-  // rate limits (M6), static assets (M7).
+  // OAuth clients, grants and tokens (hashed). Replace the IDs below with the
+  // ones `wrangler kv namespace create` prints; see SETUP.md.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_DEV_KV_ID" }],
+  // Postgres through Hyperdrive. `localConnectionString` is what `wrangler dev` uses.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "REPLACE_WITH_HYPERDRIVE_ID",
+      "localConnectionString": "postgres://postgres:postgres@localhost:5432/adjacent"
+    }
+  ],
+  // Still to come: queues and AI (M4/M5), rate limits (M6), static assets (M7).
+  // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID,
+  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET.
   "env": {
     "staging": {
       "name": "adjacent-connector-staging",
       "vars": {
         "MCP_RESOURCE": "https://staging.example.invalid/mcp",
         "ENVIRONMENT": "staging"
-      }
+      },
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_STAGING_KV_ID" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_STAGING_HYPERDRIVE_ID" }]
     },
     "production": {
       "name": "adjacent-connector",
       "vars": {
         "MCP_RESOURCE": "https://example.invalid/mcp",
         "ENVIRONMENT": "production"
-      }
+      },
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_PRODUCTION_HYPERDRIVE_ID" }]
     }
   }
 }

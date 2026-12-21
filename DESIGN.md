@@ -1,7 +1,8 @@
 # Adjacent: design
 
-Status: milestones 1 and 2 are implemented (scaffold, database, all tools, tests). Sign-in,
-model-backed matching, email delivery and moderation are specified here and not yet built.
+Status: milestones 1 to 3 are implemented (scaffold, database, all tools, sign-in, tests).
+Model-backed matching, email delivery and moderation are specified here and not yet built;
+until they are, their placeholders fail closed (cards stay `pending`, no intro can be sent).
 `adjacent` is a placeholder name.
 
 This file fixes the things that are expensive to change once users exist: tool contracts, the
@@ -449,8 +450,17 @@ ID token checks: signature against Google's JWKS, `iss`, `aud`, `exp`, `nonce`, 
 Google's APIs afterwards. Tools read the user from `getMcpAuthContext().props.userId` and load
 the row on each call.
 
-Consent is remembered per (browser, client) with the library's `remember` option, so
-reconnecting the same client skips the page but a new client never does.
+Consent is remembered per browser with the library's `remember` option, in a signed cookie
+bound to the client ID, its redirect URI and the resource. Reconnecting the same client skips
+the page; a different client never does. No `subject` is passed, because the user is only
+known after Google returns.
+
+Names from Google are user-chosen, and the first name is shown to other users outside the
+untrusted block, so both names are reduced to letters, spaces, hyphens and apostrophes (40
+characters at most) before they are stored.
+
+`delete_my_data` revokes every OAuth grant for the user before deleting anything. If
+revocation fails nothing is deleted.
 
 ### 6.3 Other authenticated surfaces
 
@@ -643,8 +653,12 @@ Two Vitest projects, because PGlite does not run inside the Workers runtime:
   embedder, ranker, moderator and mailer are fakes behind the interfaces in `src/ports`.
 - `worker`: the HTTP layer inside the Workers runtime. The official client connects over
   Streamable HTTP and negotiates both `2025-11-25` (legacy) and `2026-07-28` (stateless).
-- Still to come: token signing and state-transition tests for email links (milestone 5), and
-  MCP Inspector against `wrangler dev` for the OAuth flow (milestone 3).
+- `worker` also drives the complete sign-in flow against a fake Google that signs its own ID
+  tokens: discovery, registration, consent, the Google round trip, token exchange, refresh,
+  revocation, and authenticated tool calls under both protocol revisions. The database is
+  replaced there, so those tests prove the right user reaches a tool, not what the tool does.
+- Still to come: token signing and state-transition tests for email links (milestone 5).
+  Manual checks against the real services are listed in `SETUP.md`.
 - End to end on staging with two Google accounts, in Claude and in ChatGPT.
 - Host and Origin: the handler rejects unknown hosts and browser origins. A custom domain is
   allowed by deriving the hostname from `MCP_RESOURCE`.
@@ -673,6 +687,7 @@ Decided:
 - A requester sees `declined` when an intro is declined.
 - Search results show the first name.
 - Sign-in is Google only at launch.
+- The 90-day re-request window after a decline or expiry stays.
 
 Still open:
 
@@ -683,6 +698,3 @@ Still open:
 3. **Founders-only enforcement.** v1 relies on the card content and moderation
    (`not_founder_related`), not verification. Enough for the first hundred hand-recruited
    users?
-4. **Re-request window.** After a decline or expiry the pair cannot be matched or
-   re-requested for 90 days. Long enough to prevent pestering, but it also hides a good match
-   whose first request simply went unanswered.

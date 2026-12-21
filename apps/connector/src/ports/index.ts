@@ -63,8 +63,15 @@ export interface Mailer {
   send(email: Email): Promise<void>;
 }
 
+/** Ends a user's connector sessions. */
+export interface Sessions {
+  /** Revokes every OAuth grant, and with it every token, issued for the user. */
+  revokeAll(userId: string): Promise<void>;
+}
+
 export interface Deps {
   db: Db;
+  sessions: Sessions;
   embedder: Embedder;
   ranker: Ranker;
   moderator: Moderator;
