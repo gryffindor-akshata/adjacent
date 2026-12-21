@@ -1,6 +1,7 @@
 # Adjacent: design
 
-Status: draft for review (milestone 1). Nothing below is implemented yet except the scaffold.
+Status: milestones 1 and 2 are implemented (scaffold, database, all tools, tests). Sign-in,
+model-backed matching, email delivery and moderation are specified here and not yet built.
 `adjacent` is a placeholder name.
 
 This file fixes the things that are expensive to change once users exist: tool contracts, the
@@ -62,8 +63,11 @@ service binding. Revisit if a second resource appears.
 | `typescript`                         | 7.1.2   |                                                                               |
 | `@biomejs/biome`                     | 2.6.11  | Lint and format.                                                              |
 
-Added in later milestones and pinned then: `drizzle-orm`, `drizzle-kit`, `postgres`,
-`@electric-sql/pglite`, the Anthropic SDK, the Resend SDK.
+Also pinned: `drizzle-orm` 0.45.4 and `drizzle-kit` 0.31.11 (schema, queries, generated
+migrations), `postgres` 4.3.0 (production driver through Hyperdrive, wired in milestone 3),
+`@electric-sql/pglite` 0.6.3 with `pglite-pgvector` 0.1.3 (in-process Postgres for tests) and
+`@modelcontextprotocol/client` 2.4.0 (tests only). The Anthropic and Resend SDKs are added and
+pinned in later milestones.
 
 Protocol: the endpoint serves MCP `2026-07-28` (stateless) and, through the handler's default
 `legacy: "stateless"` mode, 2025-era Streamable HTTP clients. Claude's documentation lists
@@ -82,12 +86,13 @@ authorization spec revisions up to `2025-11-25`, so legacy compatibility stays o
 - Expected failures are tool results with `isError: true` and
   `structuredContent: { error: { code, message, retry_after_seconds? } }`. Protocol errors are
   reserved for malformed requests.
-- IDs are opaque strings (`card_…`, `match_…`, `intro_…`). `match_id` is scoped to the caller:
-  it resolves only for the user it was issued to and only for 7 days.
+- IDs are opaque strings (`match_…`, `intro_…`). Cards are never addressed directly.
+  `match_id` is scoped to the caller: it resolves only for the user it was issued to and only
+  for 7 days.
 - Text written by other users is returned only inside fields named in section 8.2, never
   concatenated into prose.
 
-Error codes: `no_card`, `card_pending`, `card_rejected`, `card_expired`, `validation_failed`,
+Error codes: `no_card`, `card_pending`, `card_paused`, `card_rejected`, `card_expired`, `validation_failed`,
 `not_found`, `quota_exceeded`, `rate_limited`, `already_requested`, `recipient_unavailable`,
 `not_allowed`, `temporarily_unavailable`.
 
@@ -122,11 +127,12 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
   yes. Do not include names, contact details or links. Write each field from the user's point
   of view in plain language."
 - Input: `Card`
-- Output: `{ status: CardStatus; version: number; expires_at: string; rejected_reason?: string }`
+- Output: `{ status: CardStatus; version: number; expires_at: string }`
 - Behaviour: validate, then moderate and embed inline with an 8 second budget. On success the
   card is `active` and immediately searchable. If the budget is exceeded the card is `pending`
   and a queue job finishes it. A replaced card keeps its ID and increments `version`.
-- Errors: `validation_failed` (with per-field messages), `rate_limited` (10 saves per day).
+- Errors: `validation_failed` (with per-field messages), `card_rejected` (moderation refused
+  it; the message says why and nothing is stored), `rate_limited` (10 saves per day).
 
 ### 4.4 `set_card_status`
 
@@ -136,7 +142,7 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
   another 30 days."
 - Input: `{ action: "pause" | "resume" | "renew" }`
 - Output: `{ status: CardStatus; expires_at: string }`
-- Errors: `no_card`, `card_rejected`.
+- Errors: `no_card`, `card_pending`, `card_rejected`, `card_expired` (on `resume`; use `renew`).
 
 ### 4.5 `find_matches`
 
@@ -163,7 +169,8 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
 - Side effect: records an impression per returned match (required by `request_intro`) and, if
   nothing cleared the floor, registers the caller for a "new match" email. Both are internal
   bookkeeping, so the tool is still declared read-only.
-- Errors: `no_card`, `card_pending`, `card_expired`, `rate_limited` (30 searches per day).
+- Errors: `no_card`, `card_pending`, `card_paused`, `card_expired`, `card_rejected`,
+  `validation_failed` (bad `focus`), `rate_limited` (30 searches per day).
 
 ### 4.6 `request_intro`
 
@@ -195,7 +202,7 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
     intros: Array<{
       intro_id: string;
       direction: "sent" | "received";
-      status: "pending" | "accepted" | "closed";
+      status: "pending" | "accepted" | "declined" | "expired";
       first_name: string;
       card: Card;           // untrusted text
       note: string;         // untrusted text
@@ -204,7 +211,8 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
     }>;
   }
   ```
-- `closed` covers declined and expired. The requester is not told which, by design.
+- The requester sees a decline as `declined`. Decided in review: honest status over a softer
+  `closed`.
 
 ### 4.8 `respond_to_intro`
 
@@ -214,7 +222,7 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
   shares the caller's full name and email address with the requester and emails both people.
   Confirm with the user before accepting."
 - Input: `{ intro_id: string; action: "accept" | "decline" }`
-- Output: `{ status: "accepted" | "closed"; contact?: { full_name: string; email: string } }`
+- Output: `{ status: "accepted" | "declined"; contact?: { full_name: string; email: string } }`
 - Errors: `not_found`, `not_allowed` (caller is not the recipient, or intro not pending).
 
 ### 4.9 `report_card`
@@ -247,18 +255,21 @@ current text is in `apps/connector/src/mcp/server.ts` and a test asserts that `s
 
 ## 5. Data model
 
-Postgres 18 (for built-in `uuidv7()`) with `vector` and `citext`. If the host is on an older
-major version, IDs are generated in the application instead. IDs are prefixed opaque strings
-at the tool boundary.
+Postgres with the `vector` extension. The source of truth is the Drizzle schema in
+`packages/db/src/schema.ts`; `packages/db/migrations` is generated from it. The SQL below is
+an abridged view of that schema.
+
+IDs are UUIDv7 generated by the application, so the schema does not depend on a Postgres
+major version. Email addresses are stored lower-cased in a plain `text` column.
 
 ```sql
 create type card_status  as enum ('pending','active','paused','expired','rejected');
 create type intro_status as enum ('pending','accepted','declined','expired');
 
 create table users (
-  id          uuid primary key default uuidv7(),
+  id          uuid primary key,
   google_sub  text not null unique,
-  email       citext not null unique,
+  email       text not null unique,      -- lower-cased by the application
   first_name  text not null,
   full_name   text not null,
   created_at  timestamptz not null default now()
@@ -266,7 +277,7 @@ create table users (
 
 -- One card per user. Replacing it bumps version; history is not kept.
 create table cards (
-  id             uuid primary key default uuidv7(),
+  id             uuid primary key,
   user_id        uuid not null unique references users on delete cascade,
   exploring      text not null,
   looking_for    text not null,
@@ -289,7 +300,7 @@ create index cards_active on cards (status, expires_at) where status = 'active';
 
 -- What was shown to whom. request_intro requires a recent row.
 create table impressions (
-  id          uuid primary key default uuidv7(),   -- exposed as match_id
+  id          uuid primary key,   -- exposed as match_id
   viewer_id   uuid not null references users on delete cascade,
   card_id     uuid not null references cards on delete cascade,
   card_version integer not null,
@@ -298,7 +309,7 @@ create table impressions (
 create index impressions_viewer on impressions (viewer_id, shown_at desc);
 
 create table intros (
-  id           uuid primary key default uuidv7(),
+  id           uuid primary key,
   from_user    uuid not null references users on delete cascade,
   to_user      uuid not null references users on delete cascade,
   -- Snapshots: what the recipient is shown must not change if the requester edits their card.
@@ -306,7 +317,7 @@ create table intros (
   to_card_snapshot   jsonb not null,
   note         text not null check (char_length(note) between 20 and 500),
   status       intro_status not null default 'pending',
-  link_nonce_hash bytea not null,
+  link_nonce_hash text not null,          -- hex SHA-256
   created_at   timestamptz not null default now(),
   responded_at timestamptz,
   expires_at   timestamptz not null,
@@ -326,7 +337,7 @@ create table blocks (
 );
 
 create table reports (
-  id          uuid primary key default uuidv7(),
+  id          uuid primary key,
   reporter_id uuid references users on delete set null,
   card_id     uuid not null references cards on delete cascade,
   reason      text not null,
@@ -346,7 +357,7 @@ create table rerank_cache (
 -- Funnel metrics. Never contains card text, notes or email addresses.
 create table events (
   id         bigint generated always as identity primary key,
-  user_id    uuid,
+  user_id    uuid,                        -- no foreign key: rows outlive the user
   type       text not null,
   props      jsonb not null default '{}',
   created_at timestamptz not null default now()
@@ -354,8 +365,9 @@ create table events (
 create index events_type_time on events (type, created_at);
 ```
 
-`:dim` is fixed when the embedding model is chosen in milestone 4. Changing models later means
-re-embedding all cards, which is cheap at this size; `embed_model` records which model wrote
+`:dim` is 1024 (`EMBED_DIM`), a provisional value until the embedding model is chosen in
+milestone 4. Changing it means a migration and re-embedding all cards, which is cheap at this
+size; `embed_model` records which model wrote
 each row so a migration can run incrementally.
 
 No vector index. Search is an exact scan over active cards with the filters in section 7,
@@ -624,42 +636,53 @@ rules, run the OAuth provider's `purgeExpiredData()`; weekly, send digests.
 
 ## 12. Testing
 
-- Unit: validation, scoring, token signing, state transitions.
-- Integration: every tool against PGlite with pgvector, with model and email providers
-  stubbed behind their interfaces.
-- Protocol: the official MCP client in tests for both the stateless and the legacy revision
-  (the scaffold currently covers legacy `initialize` only), and MCP Inspector against
-  `wrangler dev` for the OAuth flow.
+Two Vitest projects, because PGlite does not run inside the Workers runtime:
+
+- `node`: validation and ID unit tests, and every tool end to end through the official MCP
+  client (in-memory transport) against PGlite with pgvector and the real migrations. The
+  embedder, ranker, moderator and mailer are fakes behind the interfaces in `src/ports`.
+- `worker`: the HTTP layer inside the Workers runtime. The official client connects over
+  Streamable HTTP and negotiates both `2025-11-25` (legacy) and `2026-07-28` (stateless).
+- Still to come: token signing and state-transition tests for email links (milestone 5), and
+  MCP Inspector against `wrangler dev` for the OAuth flow (milestone 3).
 - End to end on staging with two Google accounts, in Claude and in ChatGPT.
 - Host and Origin: the handler rejects unknown hosts and browser origins. A custom domain is
   allowed by deriving the hostname from `MCP_RESOURCE`.
 
 ## 13. Changes from the approved plan
 
-| Plan                              | Now                                              | Why                                                                                    |
-| --------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| npm workspaces                    | pnpm workspaces                                  | npm's resolver crashed on this dependency set.                                         |
-| `vitest-pool-workers`             | `@cloudflare/vitest-plugin`                      | The former was renamed and deprecated.                                                 |
-| MCP SDK "v2"                      | pinned to 2.4.0, not latest 2.6.0                | `agents` requires that exact version.                                                  |
-| Card "queued for moderation"      | moderated and embedded inline, queue as fallback | A user who saves a card searches seconds later; a pending card would fail that search. |
-| Intro statuses shown to requester | declined and expired both shown as `closed`      | Avoids telling someone they were turned down.                                          |
-| `request_intro` takes a match     | takes a `match_id` tied to an impression         | Stops intro requests to cards the caller was never shown.                              |
-| Not specified                     | recipient cap of 10 pending requests             | Protects popular cards from being flooded.                                             |
-| Not specified                     | one OAuth scope                                  | See section 6.1.                                                                       |
+| Plan                                    | Now                                                                  | Why                                                                                      |
+| --------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| npm workspaces                          | pnpm workspaces                                                      | npm's resolver crashed on this dependency set.                                           |
+| `vitest-pool-workers`                   | `@cloudflare/vitest-plugin`                                          | The former was renamed and deprecated.                                                   |
+| MCP SDK "v2"                            | pinned to 2.4.0, not latest 2.6.0                                    | `agents` requires that exact version.                                                    |
+| Card "queued for moderation"            | moderated and embedded inline, queue as fallback                     | A user who saves a card searches seconds later; a pending card would fail that search.   |
+| Moderation refusal stored as `rejected` | returned as a `card_rejected` error, nothing stored                  | Inline moderation makes a stored rejection unnecessary; the previous card stays live.    |
+| Declines hidden as `closed`             | requester sees `declined`                                            | Decided in review.                                                                       |
+| One file per tool                       | tools grouped by area in four files                                  | Nine near-identical files added nothing. Logic lives in `src/core`, one module per area. |
+| PGlite for all tests                    | PGlite in a Node test project, protocol tests in the Workers runtime | PGlite does not load inside the Workers runtime.                                         |
+| `citext`, `bytea`, `uuidv7()` in SQL    | plain `text` and application-generated IDs                           | Fewer extensions and no dependency on a Postgres major version.                          |
+| `request_intro` takes a match           | takes a `match_id` tied to an impression                             | Stops intro requests to cards the caller was never shown.                                |
+| Not specified                           | recipient cap of 10 pending requests                                 | Protects popular cards from being flooded.                                               |
+| Not specified                           | one OAuth scope                                                      | See section 6.1.                                                                         |
 
-## 14. Open questions for review
+## 14. Review decisions and open questions
 
-1. **Declined shown as `closed`.** Kinder, but the requester cannot tell a "no" from silence.
-   Keep, or show declines?
-2. **First name in search results.** The alternative is no name until accepted. A name makes
-   matches feel real; it also slightly raises re-identification risk when combined with a
-   specific card.
-3. **Card length.** 280 characters per field keeps cards scannable and limits injection
+Decided:
+
+- A requester sees `declined` when an intro is declined.
+- Search results show the first name.
+- Sign-in is Google only at launch.
+
+Still open:
+
+1. **Card length.** 280 characters per field keeps cards scannable and limits injection
    surface. Too tight?
-4. **Google-only sign-in.** Excludes founders without a Google account. LinkedIn would add a
-   professional identity signal at the cost of another OAuth app and review.
-5. **Single Worker for both OAuth roles.** Simpler now; splitting later means a token
+2. **Single Worker for both OAuth roles.** Simpler now; splitting later means a token
    migration.
-6. **Founders-only enforcement.** v1 relies on the card content and moderation
+3. **Founders-only enforcement.** v1 relies on the card content and moderation
    (`not_founder_related`), not verification. Enough for the first hundred hand-recruited
    users?
+4. **Re-request window.** After a decline or expiry the pair cannot be matched or
+   re-requested for 90 days. Long enough to prevent pestering, but it also hides a good match
+   whose first request simply went unanswered.

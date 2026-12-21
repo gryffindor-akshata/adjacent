@@ -5,9 +5,21 @@
   "main": "src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "echo \"no tests yet\""
+    "test": "echo \"no tests yet\"",
+    "generate": "drizzle-kit generate",
+    "migrate": "drizzle-kit migrate"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "drizzle-kit": "0.31.11",
+    "postgres": "4.3.0",
     "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema.ts"
   }
 }

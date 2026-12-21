@@ -1,4 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/server";
+import type { ToolContext } from "./result";
+import { registerAccountTools } from "./tools/account";
+import { registerCardTools } from "./tools/cards";
+import { registerIntroTools } from "./tools/intros";
+import { registerMatchTools } from "./tools/matches";
 
 export const SERVER_NAME = "adjacent";
 export const SERVER_VERSION = "0.0.1";
@@ -18,11 +23,21 @@ export const SERVER_INSTRUCTIONS = [
 
 /**
  * Factory, not a singleton: createMcpHandler builds a fresh server per request
- * so concurrent requests never share state. Tools are registered in milestone 2.
+ * so concurrent requests never share state.
+ *
+ * Without a context the server exposes no tools. The Worker entry point runs
+ * that way until milestone 3 adds sign-in, because every tool acts for a user.
  */
-export function createServer(): McpServer {
-  return new McpServer(
+export function createServer(ctx?: ToolContext): McpServer {
+  const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { instructions: SERVER_INSTRUCTIONS },
   );
+  if (ctx) {
+    registerCardTools(server, ctx);
+    registerMatchTools(server, ctx);
+    registerIntroTools(server, ctx);
+    registerAccountTools(server, ctx);
+  }
+  return server;
 }

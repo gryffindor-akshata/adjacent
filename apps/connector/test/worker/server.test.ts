@@ -1,6 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { SERVER_INSTRUCTIONS, SERVER_NAME } from "../src/mcp/server";
+import { SERVER_INSTRUCTIONS, SERVER_NAME } from "../../src/mcp/server";
 
 const BASE = "http://localhost:8787";
 // Synthetic requests carry no Host header; the MCP handler requires one.

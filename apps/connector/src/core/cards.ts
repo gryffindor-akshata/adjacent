@@ -1,0 +1,178 @@
+import type { CardFields, CardStatus } from "@adjacent/db";
+import { cards } from "@adjacent/db";
+import { eq, sql } from "drizzle-orm";
+import { uuidv7 } from "../ids";
+import type { Deps, ModerationVerdict } from "../ports";
+import { CARD_FIELD, validateText } from "../safety/validate";
+import { ToolError } from "./errors";
+import {
+  addDays,
+  type CardRow,
+  cardFields,
+  effectiveCardStatus,
+  enforceDailyLimit,
+  LIMITS,
+  loadCard,
+  track,
+} from "./shared";
+
+export type CardView = CardFields & { status: CardStatus; version: number; expires_at: string };
+
+function view(row: CardRow, now: Date): CardView {
+  return {
+    ...cardFields(row),
+    status: effectiveCardStatus(row, now),
+    version: row.version,
+    expires_at: row.expiresAt.toISOString(),
+  };
+}
+
+export async function getMyCard(deps: Deps, userId: string): Promise<{ card: CardView | null }> {
+  const row = await loadCard(deps, userId);
+  return { card: row ? view(row, deps.now()) : null };
+}
+
+const FIELD_LABELS = {
+  exploring: "What you are exploring",
+  looking_for: "What you are looking for",
+  offering: "What you offer",
+} as const;
+
+const REJECTION_MESSAGES: Record<Exclude<ModerationVerdict, { allow: true }>["reason"], string> = {
+  spam: "The card reads as promotional. Describe what you are working on instead.",
+  abuse: "The card contains abusive language.",
+  solicitation: "Cards cannot be used to sell services or recruit. Describe what you are building.",
+  instructions:
+    "The card contains text addressed to an AI assistant. Write it as a plain description for other founders.",
+  pii: "The card contains personal details. Remove names, contact details and identifying information.",
+  not_founder_related: "Cards are for founders describing what they are building or exploring.",
+};
+
+export type SaveCardResult = { status: CardStatus; version: number; expires_at: string };
+
+export async function saveCard(
+  deps: Deps,
+  userId: string,
+  input: CardFields,
+): Promise<SaveCardResult> {
+  await enforceDailyLimit(
+    deps,
+    userId,
+    "card.saved",
+    LIMITS.savesPerDay,
+    `You can save your card ${LIMITS.savesPerDay} times a day. Try again later.`,
+  );
+
+  const clean = {} as CardFields;
+  const fieldErrors: Record<string, string> = {};
+  for (const key of ["exploring", "looking_for", "offering"] as const) {
+    const result = validateText(input[key], { ...CARD_FIELD, label: FIELD_LABELS[key] });
+    if (result.ok) clean[key] = result.value;
+    else fieldErrors[key] = result.message;
+  }
+  if (Object.keys(fieldErrors).length > 0) {
+    throw new ToolError("validation_failed", Object.values(fieldErrors).join(" "), {
+      fields: fieldErrors,
+    });
+  }
+
+  // Moderation and embedding run inline so the card is searchable as soon as
+  // this call returns. If either provider is unavailable the card is stored as
+  // `pending` (invisible to search) for the queue to finish.
+  let ready = true;
+  let embeddings: number[][] | null = null;
+  try {
+    const verdict = await deps.moderator.check({
+      kind: "card",
+      texts: [clean.exploring, clean.looking_for, clean.offering],
+    });
+    if (!verdict.allow) {
+      await track(deps, userId, "card.rejected", { reason: verdict.reason });
+      throw new ToolError("card_rejected", REJECTION_MESSAGES[verdict.reason]);
+    }
+    embeddings = await deps.embedder.embed([clean.exploring, clean.looking_for, clean.offering]);
+  } catch (error) {
+    if (error instanceof ToolError) throw error;
+    ready = false;
+  }
+
+  const now = deps.now();
+  const values = {
+    exploring: clean.exploring,
+    lookingFor: clean.looking_for,
+    offering: clean.offering,
+    embExploring: embeddings?.[0] ?? null,
+    embLookingFor: embeddings?.[1] ?? null,
+    embOffering: embeddings?.[2] ?? null,
+    embedModel: embeddings ? deps.embedder.model : null,
+    status: ready ? ("active" as const) : ("pending" as const),
+    rejectedReason: null,
+    expiresAt: addDays(now, LIMITS.cardTtlDays),
+    updatedAt: now,
+  };
+
+  const [row] = await deps.db
+    .insert(cards)
+    .values({ id: uuidv7(now.getTime()), userId, ...values })
+    .onConflictDoUpdate({
+      target: cards.userId,
+      set: { ...values, version: sql`${cards.version} + 1` },
+    })
+    .returning();
+  if (!row) throw new Error("card upsert returned no row");
+
+  await track(deps, userId, "card.saved", { version: row.version, status: row.status });
+  return { status: row.status, version: row.version, expires_at: row.expiresAt.toISOString() };
+}
+
+export type CardStatusAction = "pause" | "resume" | "renew";
+
+export async function setCardStatus(
+  deps: Deps,
+  userId: string,
+  action: CardStatusAction,
+): Promise<{ status: CardStatus; expires_at: string }> {
+  const row = await loadCard(deps, userId);
+  if (!row)
+    throw new ToolError("no_card", "You do not have a card yet. Draft one and call save_card.");
+
+  const now = deps.now();
+  const current = effectiveCardStatus(row, now);
+  if (current === "rejected") {
+    throw new ToolError("card_rejected", "Your card was not accepted. Save a revised card first.");
+  }
+  if (current === "pending") {
+    throw new ToolError(
+      "card_pending",
+      "Your card is still being processed. Try again in a minute.",
+      {
+        retryAfterSeconds: 60,
+      },
+    );
+  }
+
+  let status: CardStatus = row.status;
+  let expiresAt = row.expiresAt;
+  if (action === "pause") {
+    // Pausing an expired card is a no-op: it is already out of search.
+    if (current === "active") status = "paused";
+  } else if (action === "resume") {
+    if (current === "expired") {
+      throw new ToolError("card_expired", "Your card has expired. Use the renew action instead.");
+    }
+    status = "active";
+  } else {
+    status = current === "paused" ? "paused" : "active";
+    expiresAt = addDays(now, LIMITS.cardTtlDays);
+  }
+
+  const [updated] = await deps.db
+    .update(cards)
+    .set({ status, expiresAt, updatedAt: now })
+    .where(eq(cards.id, row.id))
+    .returning();
+  if (!updated) throw new Error("card update returned no row");
+
+  await track(deps, userId, "card.status_changed", { action });
+  return { status: effectiveCardStatus(updated, now), expires_at: updated.expiresAt.toISOString() };
+}

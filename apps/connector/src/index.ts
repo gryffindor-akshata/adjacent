@@ -10,7 +10,7 @@ const MCP_ROUTE = "/mcp";
 const resourceHostname = new URL(workerEnv.MCP_RESOURCE).hostname;
 
 // Created once at module scope; called per request.
-const mcpHandler = createMcpHandler(createServer, {
+const mcpHandler = createMcpHandler(() => createServer(), {
   route: MCP_ROUTE,
   allowedHostnames: [resourceHostname],
 });
