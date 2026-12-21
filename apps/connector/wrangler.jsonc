@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "adjacent-connector",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // nodejs_compat: agents/mcp/server uses AsyncLocalStorage.
+  // global_fetch_strictly_public: required by workers-oauth-provider before it
+  // will fetch Client ID Metadata Documents (SSRF protection).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "observability": { "enabled": true },
+  "vars": {
+    // The URL MCP clients connect to. Every OAuth token is bound to it.
+    "MCP_RESOURCE": "http://localhost:8787/mcp",
+    "ENVIRONMENT": "development"
+  },
+  // Bindings are added in the milestone that first uses them, with real IDs
+  // from SETUP.md: OAUTH_KV (M3), HYPERDRIVE (M2), queues and AI (M4/M5),
+  // rate limits (M6), static assets (M7).
+  "env": {
+    "staging": {
+      "name": "adjacent-connector-staging",
+      "vars": {
+        "MCP_RESOURCE": "https://staging.example.invalid/mcp",
+        "ENVIRONMENT": "staging"
+      }
+    },
+    "production": {
+      "name": "adjacent-connector",
+      "vars": {
+        "MCP_RESOURCE": "https://example.invalid/mcp",
+        "ENVIRONMENT": "production"
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@adjacent/db",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"no tests yet\""
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}
