@@ -3,8 +3,17 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { createUserStore, type UserStore } from "./core/users";
-import { TemplateRanker } from "./matching/template-ranker";
-import type { Deps, Embedder, Mailer, Moderator, Sessions } from "./ports";
+import {
+  DEFAULT_MATCHING,
+  type Deps,
+  type Embedder,
+  type Judge,
+  type Mailer,
+  type Reviewer,
+  type Sessions,
+} from "./ports";
+import { createAnthropic } from "./providers/anthropic";
+import { workersAiEmbedder } from "./providers/embedders";
 
 /**
  * Everything the Worker reaches outside itself, gathered in one place so
@@ -55,24 +64,31 @@ export function oauthSessions(oauth: OAuthHelpers): Sessions {
   };
 }
 
-// Placeholders until the milestones that add the real providers. They fail,
-// rather than pretend: a card saved now is stored as `pending` and stays out
-// of search, and nothing can be sent to another person.
+// Used when a provider is not configured. They fail, rather than pretend:
+// without embeddings or a review a card is stored as `pending` and stays out
+// of search, without a review no note is sent to another person, and without
+// a judge search falls back to the conservative vector threshold.
 const embedderNotReady: Embedder = {
   model: "none",
   dim: schema.EMBED_DIM,
   async embed() {
-    throw new Error("embeddings are not configured (milestone 4)");
+    throw new Error("embeddings are not configured");
   },
 };
-const moderatorNotReady: Moderator = {
-  async check() {
-    throw new Error("moderation is not configured (milestone 6)");
+const modelNotReady: Reviewer & Judge = {
+  async reviewCard() {
+    throw new Error("ANTHROPIC_API_KEY is not set");
+  },
+  async reviewNote() {
+    throw new Error("ANTHROPIC_API_KEY is not set");
+  },
+  async grade() {
+    throw new Error("ANTHROPIC_API_KEY is not set");
   },
 };
 const mailerNotReady: Mailer = {
   async send(email) {
-    // Unreachable while moderation is unavailable. No content in the log line.
+    // Email delivery arrives in milestone 5. No content in the log line.
     console.error(
       JSON.stringify({ level: "error", message: "mail not configured", kind: email.kind }),
     );
@@ -87,8 +103,12 @@ function productionRuntime(env: Env): Runtime {
     db ??= openDb(env);
     return db;
   };
+  const outbound: typeof fetch = (input, init) => fetch(input, init);
+  const model = env.ANTHROPIC_API_KEY
+    ? createAnthropic({ apiKey: env.ANTHROPIC_API_KEY, model: env.LLM_MODEL, fetch: outbound })
+    : modelNotReady;
   return {
-    fetch: (input, init) => fetch(input, init),
+    fetch: outbound,
     now,
     users: {
       upsertFromGoogle: (identity) => createUserStore(getDb(), now).upsertFromGoogle(identity),
@@ -96,9 +116,12 @@ function productionRuntime(env: Env): Runtime {
     toolDeps: () => ({
       db: getDb(),
       sessions: oauthSessions(env.OAUTH_PROVIDER),
-      embedder: embedderNotReady,
-      ranker: new TemplateRanker(),
-      moderator: moderatorNotReady,
+      embedder: env.AI
+        ? workersAiEmbedder(env.AI, env.EMBED_MODEL, schema.EMBED_DIM)
+        : embedderNotReady,
+      reviewer: model,
+      judge: model,
+      matching: DEFAULT_MATCHING,
       mailer: mailerNotReady,
       now,
     }),

@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import type { CardFields } from "@adjacent/db";
 import { type Db, EMBED_DIM, schema, users } from "@adjacent/db";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
@@ -7,9 +8,20 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { uuidv7 } from "../../src/ids";
-import { TemplateRanker } from "../../src/matching/template-ranker";
 import { createServer } from "../../src/mcp/server";
-import type { Deps, Email, Embedder, ModerationVerdict, Moderator, Ranker } from "../../src/ports";
+import {
+  type CardReview,
+  DEFAULT_MATCHING,
+  type Deps,
+  type Email,
+  type Embedder,
+  type Grade,
+  type Judge,
+  type Judgement,
+  type MatchingConfig,
+  type ModerationVerdict,
+  type Reviewer,
+} from "../../src/ports";
 
 const MIGRATIONS = fileURLToPath(new URL("../../../../packages/db/migrations", import.meta.url));
 
@@ -27,9 +39,12 @@ export class HashingEmbedder implements Embedder {
   readonly model = "test-hashing";
   readonly dim = EMBED_DIM;
   failing = false;
+  /** Every text this embedder was asked to embed, in order. */
+  seen: string[] = [];
 
   async embed(texts: string[]): Promise<number[][]> {
     if (this.failing) throw new Error("embedder down");
+    this.seen.push(...texts);
     return texts.map((text) => {
       const v = new Array<number>(this.dim).fill(0);
       for (const word of text.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
@@ -45,15 +60,79 @@ export class HashingEmbedder implements Embedder {
   }
 }
 
-export class ScriptedModerator implements Moderator {
+export function cosine(a: number[], b: number[]): number {
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += (a[i] ?? 0) * (b[i] ?? 0);
+  return dot;
+}
+
+export class ScriptedReviewer implements Reviewer {
   verdict: ModerationVerdict = { allow: true };
   failing = false;
-  calls: { kind: string; texts: string[] }[] = [];
+  /** What the "model" rewrites a need into. Null means no rewrite, so the raw need is embedded. */
+  rewrite: (card: CardFields) => string | null = () => null;
+  calls: string[] = [];
 
-  async check(input: { kind: "card" | "note"; texts: string[] }): Promise<ModerationVerdict> {
-    this.calls.push(input);
-    if (this.failing) throw new Error("moderator down");
+  async reviewCard(card: CardFields): Promise<CardReview> {
+    this.calls.push("card");
+    if (this.failing) throw new Error("reviewer down");
+    return { verdict: this.verdict, counterpart: this.verdict.allow ? this.rewrite(card) : null };
+  }
+
+  async reviewNote(): Promise<ModerationVerdict> {
+    this.calls.push("note");
+    if (this.failing) throw new Error("reviewer down");
     return this.verdict;
+  }
+}
+
+/**
+ * Grades by word overlap, following the rubric mechanically: related topic
+ * plus fit in both directions is 3, one direction 2, topic only 1, else 0.
+ * Tests that care about a specific grade set `override`.
+ */
+export class OverlapJudge implements Judge {
+  failing = false;
+  override:
+    | ((caller: CardFields, candidate: CardFields) => { grade: Grade; reason?: string } | null)
+    | null = null;
+  /** Card IDs graded, one array per call. */
+  calls: string[][] = [];
+  private readonly embedder = new HashingEmbedder();
+
+  async grade(
+    caller: CardFields,
+    candidates: { cardId: string; card: CardFields }[],
+  ): Promise<Judgement[]> {
+    this.calls.push(candidates.map((c) => c.cardId));
+    if (this.failing) throw new Error("judge down");
+    const out: Judgement[] = [];
+    for (const { cardId, card } of candidates) {
+      const scripted = this.override?.(caller, card);
+      if (scripted) {
+        out.push({
+          cardId,
+          grade: scripted.grade,
+          reason: scripted.reason ?? "You two have complementary strengths.",
+        });
+        continue;
+      }
+      const [ce, cl, co, de, dl, dof] = await this.embedder.embed([
+        caller.exploring,
+        caller.looking_for,
+        caller.offering,
+        card.exploring,
+        card.looking_for,
+        card.offering,
+      ]);
+      const topic = cosine(ce ?? [], de ?? []);
+      const theyOffer = cosine(cl ?? [], dof ?? []) >= 0.3;
+      const theyNeed = cosine(dl ?? [], co ?? []) >= 0.3;
+      const grade: Grade =
+        topic < 0.25 ? 0 : theyOffer && theyNeed ? 3 : theyOffer || theyNeed ? 2 : 1;
+      out.push({ cardId, grade, reason: "You work on related problems and can help each other." });
+    }
+    return out;
   }
 }
 
@@ -69,8 +148,10 @@ export async function createWorld() {
   const outbox: Email[] = [];
   const revoked: string[] = [];
   const embedder = new HashingEmbedder();
-  const moderator = new ScriptedModerator();
-  const holder: { ranker: Ranker } = { ranker: new TemplateRanker() };
+  const reviewer = new ScriptedReviewer();
+  const judge = new OverlapJudge();
+  const matching: MatchingConfig = { ...DEFAULT_MATCHING };
+  const flags = { mailFails: false };
 
   const deps: Deps = {
     db: db as unknown as Db,
@@ -80,10 +161,12 @@ export async function createWorld() {
       },
     },
     embedder,
-    moderator,
-    ranker: { rank: (caller, candidates) => holder.ranker.rank(caller, candidates) },
+    reviewer,
+    judge,
+    matching,
     mailer: {
       async send(email) {
+        if (flags.mailFails) throw new Error("secret smtp password hunter2");
         outbox.push(email);
       },
     },
@@ -96,10 +179,10 @@ export async function createWorld() {
     outbox,
     revoked,
     embedder,
-    moderator,
-    setRanker(ranker: Ranker) {
-      holder.ranker = ranker;
-    },
+    reviewer,
+    judge,
+    matching,
+    flags,
     advance(days: number) {
       now = new Date(now.getTime() + days * 86_400_000);
     },
@@ -110,10 +193,16 @@ export async function createWorld() {
       outbox.length = 0;
       revoked.length = 0;
       embedder.failing = false;
-      moderator.failing = false;
-      moderator.verdict = { allow: true };
-      moderator.calls.length = 0;
-      holder.ranker = new TemplateRanker();
+      embedder.seen.length = 0;
+      reviewer.failing = false;
+      reviewer.verdict = { allow: true };
+      reviewer.rewrite = () => null;
+      reviewer.calls.length = 0;
+      judge.failing = false;
+      judge.override = null;
+      judge.calls.length = 0;
+      Object.assign(matching, DEFAULT_MATCHING);
+      flags.mailFails = false;
       now = new Date("2027-01-10T12:00:00Z");
     },
     /** Inserts a user row (sign-in does this from milestone 3) and connects an MCP client as them. */

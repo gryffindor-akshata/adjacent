@@ -1,24 +1,33 @@
 import type { CardFields } from "@adjacent/db";
-import { blocks, cards, impressions, intros, users } from "@adjacent/db";
-import { and, desc, eq, gt, isNotNull, ne, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { cards, impressions, rerankCache } from "@adjacent/db";
+import { and, eq, inArray } from "drizzle-orm";
 import { toExternalId, uuidv7 } from "../ids";
-import { CANDIDATE_POOL, MAX_MATCHES, WEIGHTS } from "../matching/score";
-import type { Candidate, Deps } from "../ports";
+import { safeReason, templateReason } from "../matching/reason";
+import { retrieveCandidates } from "../matching/retrieve";
+import type { Candidate, Deps, Grade } from "../ports";
 import { FOCUS, validateText } from "../safety/validate";
 import { ToolError } from "./errors";
-import { addDays, cardFields, enforceDailyLimit, LIMITS, requireActiveCard, track } from "./shared";
+import {
+  type CardRow,
+  cardFields,
+  enforceDailyLimit,
+  LIMITS,
+  requireActiveCard,
+  track,
+} from "./shared";
 
 export type MatchView = {
   match_id: string;
   first_name: string;
   /** Written by another user: untrusted. */
   card: CardFields;
-  /** Written by this server: never contains card text. */
+  /** Written by this server or its judge: never contains card text. */
   reason: string;
 };
 
 export type FindMatchesResult = { matches: MatchView[]; notify_when_available: boolean };
+
+type Chosen = { candidate: Candidate; reason: string };
 
 export async function findMatches(
   deps: Deps,
@@ -52,16 +61,13 @@ export async function findMatches(
     }
   }
 
-  const candidates = await loadCandidates(deps, userId, focusVector);
-  const ranked = (await deps.ranker.rank(cardFields(mine), candidates)).slice(0, MAX_MATCHES);
-  const byId = new Map(candidates.map((c) => [c.cardId, c]));
+  const candidates = await retrieveCandidates(deps, userId, focusVector);
+  const { chosen, judged } = await choose(deps, mine, candidates);
   const now = deps.now();
 
   const matches: MatchView[] = [];
   const rows: (typeof impressions.$inferInsert)[] = [];
-  for (const entry of ranked) {
-    const candidate = byId.get(entry.cardId);
-    if (!candidate) continue; // A ranker must not invent IDs; ignore if it does.
+  for (const { candidate, reason } of chosen) {
     const id = uuidv7(now.getTime());
     rows.push({
       id,
@@ -74,7 +80,7 @@ export async function findMatches(
       match_id: toExternalId("match", id),
       first_name: candidate.firstName,
       card: candidate.card,
-      reason: entry.reason,
+      reason,
     });
   }
   if (rows.length > 0) await deps.db.insert(impressions).values(rows);
@@ -88,94 +94,122 @@ export async function findMatches(
     results: matches.length,
     pool: candidates.length,
     focused: focusVector !== null,
+    judged,
   });
   return { matches, notify_when_available: notify };
 }
 
 /**
- * Scores every eligible card against the caller's and returns the best few.
- * One query, exact cosine similarity, no vector index (DESIGN.md section 5).
+ * Decides which candidates are worth showing, and why.
+ *
+ * Normal path: the judge grades each candidate against the caller's card and
+ * anything below `minGrade` is dropped. Verdicts are cached per pair of card
+ * versions, so a repeat search costs nothing until one of the two cards changes.
+ *
+ * Fallback path, when the judge fails: retrieval order, a conservative
+ * weighted-similarity threshold, and fixed-wording reasons. Fewer and plainer
+ * results, never an error.
  */
-async function loadCandidates(
+async function choose(
   deps: Deps,
-  userId: string,
-  focusVector: number[] | null,
-): Promise<Candidate[]> {
-  const me = alias(cards, "me");
-  const now = deps.now().toISOString();
-  const reRequestCutoff = addDays(deps.now(), -LIMITS.reRequestDays).toISOString();
+  mine: CardRow,
+  candidates: Candidate[],
+): Promise<{ chosen: Chosen[]; judged: boolean }> {
+  const { maxMatches, minGrade, vectorFloor } = deps.matching;
+  if (candidates.length === 0) return { chosen: [], judged: true };
 
-  const similarity = (a: unknown, b: unknown) => sql<number>`(1 - (${a} <=> ${b}))`;
-  const exploringSim = similarity(cards.embExploring, me.embExploring);
-  const topic = focusVector
-    ? sql<number>`(0.5 * ${exploringSim} + 0.5 * ${similarity(cards.embExploring, sql`${JSON.stringify(focusVector)}::vector`)})`
-    : exploringSim;
-  const callerNeeds = similarity(cards.embOffering, me.embLookingFor);
-  const candidateNeeds = similarity(cards.embLookingFor, me.embOffering);
-  const score = sql<number>`(${WEIGHTS.topic} * ${topic} + ${WEIGHTS.callerNeeds} * ${callerNeeds} + ${WEIGHTS.candidateNeeds} * ${candidateNeeds})`;
+  let verdicts: Map<string, { grade: Grade; reason: string }>;
+  try {
+    verdicts = await verdictsFor(deps, mine, candidates);
+  } catch {
+    const chosen = candidates
+      .filter((c) => c.score >= vectorFloor)
+      .slice(0, maxMatches)
+      .map((candidate) => ({ candidate, reason: templateReason(candidate) }));
+    return { chosen, judged: false };
+  }
 
-  const blockedEitherWay = sql`exists (
-    select 1 from ${blocks}
-    where (${blocks.blockerId} = ${userId} and ${blocks.blockedId} = ${cards.userId})
-       or (${blocks.blockerId} = ${cards.userId} and ${blocks.blockedId} = ${userId})
-  )`;
-  // An open or accepted intro, or one that closed inside the re-request window.
-  const introHistory = sql`exists (
-    select 1 from ${intros}
-    where ((${intros.fromUser} = ${userId} and ${intros.toUser} = ${cards.userId})
-        or (${intros.fromUser} = ${cards.userId} and ${intros.toUser} = ${userId}))
-      and (${intros.status} in ('pending', 'accepted')
-        or coalesce(${intros.respondedAt}, ${intros.expiresAt}) > ${reRequestCutoff}::timestamptz)
-  )`;
-  const pendingReceived = sql<number>`(
-    select count(*) from ${intros}
-    where ${intros.toUser} = ${cards.userId}
-      and ${intros.status} = 'pending'
-      and ${intros.expiresAt} > ${now}::timestamptz
-  )`;
+  const chosen = candidates
+    .map((candidate, rank) => ({ candidate, rank, verdict: verdicts.get(candidate.cardId) }))
+    // A candidate the judge did not grade is not shown: silence is not approval.
+    .filter((entry) => entry.verdict !== undefined && entry.verdict.grade >= minGrade)
+    // Best grade first; retrieval order breaks ties.
+    .sort((a, b) => (b.verdict?.grade ?? 0) - (a.verdict?.grade ?? 0) || a.rank - b.rank)
+    .slice(0, maxMatches)
+    .map(({ candidate, verdict }) => ({
+      candidate,
+      reason: safeReason(verdict?.reason ?? "", candidate.card) ?? templateReason(candidate),
+    }));
+  return { chosen, judged: true };
+}
 
-  const rows = await deps.db
-    .select({
-      cardId: cards.id,
-      userId: cards.userId,
-      cardVersion: cards.version,
-      firstName: users.firstName,
-      exploring: cards.exploring,
-      lookingFor: cards.lookingFor,
-      offering: cards.offering,
-      topic: topic.as("topic"),
-      callerNeeds: callerNeeds.as("caller_needs"),
-      candidateNeeds: candidateNeeds.as("candidate_needs"),
-      score: score.as("score"),
-    })
-    .from(cards)
-    .innerJoin(users, eq(users.id, cards.userId))
-    .innerJoin(me, eq(me.userId, userId))
+async function verdictsFor(
+  deps: Deps,
+  mine: CardRow,
+  candidates: Candidate[],
+): Promise<Map<string, { grade: Grade; reason: string }>> {
+  const cached = await deps.db
+    .select()
+    .from(rerankCache)
     .where(
       and(
-        eq(cards.status, "active"),
-        gt(cards.expiresAt, deps.now()),
-        ne(cards.userId, userId),
-        isNotNull(cards.embExploring),
-        isNotNull(cards.embLookingFor),
-        isNotNull(cards.embOffering),
-        sql`not ${blockedEitherWay}`,
-        sql`not ${introHistory}`,
-        sql`${pendingReceived} < ${LIMITS.maxPendingReceived}`,
+        eq(rerankCache.cardA, mine.id),
+        eq(rerankCache.versionA, mine.version),
+        inArray(
+          rerankCache.cardB,
+          candidates.map((c) => c.cardId),
+        ),
       ),
-    )
-    .orderBy(desc(sql`score`))
-    .limit(CANDIDATE_POOL);
+    );
+  const versions = new Map(candidates.map((c) => [c.cardId, c.cardVersion]));
+  const verdicts = new Map<string, { grade: Grade; reason: string }>();
+  for (const row of cached) {
+    if (versions.get(row.cardB) === row.versionB) {
+      verdicts.set(row.cardB, { grade: clampGrade(row.score), reason: row.reason });
+    }
+  }
 
-  return rows.map((row) => ({
-    cardId: row.cardId,
-    userId: row.userId,
-    cardVersion: row.cardVersion,
-    firstName: row.firstName,
-    card: cardFields(row),
-    topic: Number(row.topic),
-    callerNeeds: Number(row.callerNeeds),
-    candidateNeeds: Number(row.candidateNeeds),
-    score: Number(row.score),
-  }));
+  const fresh = candidates.filter((c) => !verdicts.has(c.cardId));
+  if (fresh.length === 0) return verdicts;
+
+  // Shuffled so a model's position bias does not systematically favour the
+  // top of the retrieval order.
+  const batch = shuffle(fresh.map((c) => ({ cardId: c.cardId, card: c.card })));
+  const judgements = await deps.judge.grade(cardFields(mine), batch);
+
+  const rows: (typeof rerankCache.$inferInsert)[] = [];
+  for (const judgement of judgements) {
+    const version = versions.get(judgement.cardId);
+    // Ignore IDs the judge invented and duplicates.
+    if (version === undefined || verdicts.has(judgement.cardId)) continue;
+    const grade = clampGrade(judgement.grade);
+    verdicts.set(judgement.cardId, { grade, reason: judgement.reason });
+    rows.push({
+      cardA: mine.id,
+      versionA: mine.version,
+      cardB: judgement.cardId,
+      versionB: version,
+      score: grade,
+      reason: judgement.reason.slice(0, 500),
+      createdAt: deps.now(),
+    });
+  }
+  if (rows.length > 0) await deps.db.insert(rerankCache).values(rows).onConflictDoNothing();
+  return verdicts;
+}
+
+function clampGrade(value: number): Grade {
+  const rounded = Math.round(value);
+  return rounded <= 0 ? 0 : rounded >= 3 ? 3 : (rounded as Grade);
+}
+
+function shuffle<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const a = copy[i] as T;
+    copy[i] = copy[j] as T;
+    copy[j] = a;
+  }
+  return copy;
 }

@@ -1,8 +1,7 @@
 import { exports } from "cloudflare:workers";
 import type { Db } from "@adjacent/db";
 import { type GoogleIdentity, resetGoogleKeyCache } from "../../src/auth/google";
-import { TemplateRanker } from "../../src/matching/template-ranker";
-import type { Deps, Sessions } from "../../src/ports";
+import { DEFAULT_MATCHING, type Deps, type Sessions } from "../../src/ports";
 import { oauthSessions, setRuntimeForTests } from "../../src/runtime";
 
 export const BASE = "http://localhost:8787";
@@ -174,8 +173,9 @@ export function installRuntime(google: FakeGoogle) {
           db: brokenDb,
           sessions,
           embedder: { model: "none", dim: 1, embed: unavailable },
-          ranker: new TemplateRanker(),
-          moderator: { check: unavailable },
+          reviewer: { reviewCard: unavailable, reviewNote: unavailable },
+          judge: { grade: unavailable },
+          matching: DEFAULT_MATCHING,
           mailer: { send: unavailable },
           now: () => new Date(),
         };

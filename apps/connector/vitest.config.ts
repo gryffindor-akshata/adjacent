@@ -11,6 +11,8 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: "./wrangler.jsonc" },
+            // The AI binding only exists remotely. Tests never call it: the runtime is replaced.
+            remoteBindings: false,
             // Stand-ins for the secrets that `wrangler secret put` sets in real environments.
             miniflare: {
               bindings: {

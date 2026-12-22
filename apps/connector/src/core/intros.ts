@@ -166,7 +166,7 @@ export async function requestIntro(
   // Fails closed: without a moderation verdict nothing is sent to another person.
   let verdict: ModerationVerdict;
   try {
-    verdict = await deps.moderator.check({ kind: "note", texts: [note.value] });
+    verdict = await deps.reviewer.reviewNote(note.value);
   } catch {
     throw new ToolError(
       "temporarily_unavailable",

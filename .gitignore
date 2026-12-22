@@ -5,3 +5,4 @@ dist
 .env
 *.log
 worker-configuration.d.ts
+apps/connector/eval/report.json

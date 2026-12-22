@@ -13,19 +13,13 @@ export type Candidate = {
   cardVersion: number;
   firstName: string;
   card: CardFields;
-  /** Component similarities in [-1, 1]; see DESIGN.md section 7.1. */
+  /** Cosine similarities in [-1, 1]; see DESIGN.md section 7. */
   topic: number;
   callerNeeds: number;
   candidateNeeds: number;
+  /** Weighted sum of the three. Used for ordering only on the fallback path. */
   score: number;
 };
-
-export type Ranked = { cardId: string; fit: number; reason: string };
-
-/** Orders candidates and writes the one-line reason. `reason` must not quote card text. */
-export interface Ranker {
-  rank(caller: CardFields, candidates: Candidate[]): Promise<Ranked[]>;
-}
 
 export type ModerationVerdict =
   | { allow: true }
@@ -34,9 +28,71 @@ export type ModerationVerdict =
       reason: "spam" | "abuse" | "solicitation" | "instructions" | "pii" | "not_founder_related";
     };
 
-export interface Moderator {
-  check(input: { kind: "card" | "note"; texts: string[] }): Promise<ModerationVerdict>;
+export type CardReview = {
+  verdict: ModerationVerdict;
+  /**
+   * `looking_for` rewritten as a description of the person who would satisfy
+   * it, in the register of an `offering`. Null if the model produced nothing usable.
+   */
+  counterpart: string | null;
+};
+
+/** Reads user-written text before it is stored or sent to another person. */
+export interface Reviewer {
+  /** One call on save: moderation verdict plus the rewritten need. */
+  reviewCard(card: CardFields): Promise<CardReview>;
+  reviewNote(note: string): Promise<ModerationVerdict>;
 }
+
+/**
+ * How well showing the candidate to the caller would serve both people.
+ * 0 unrelated, 1 same space but no reason to meet, 2 one side would benefit,
+ * 3 both would benefit.
+ */
+export type Grade = 0 | 1 | 2 | 3;
+
+export type Judgement = { cardId: string; grade: Grade; reason: string };
+
+/** Grades a batch of candidates against the caller's card. May omit candidates it could not grade. */
+export interface Judge {
+  grade(
+    caller: CardFields,
+    candidates: { cardId: string; card: CardFields }[],
+  ): Promise<Judgement[]>;
+}
+
+export type MatchingConfig = {
+  /** "fused": one ranked list per signal, merged by reciprocal rank. "weighted": the original single weighted-sum query, kept as the evaluation baseline. */
+  strategy: "fused" | "weighted";
+  /** Include the lexical list in fusion. */
+  lexical: boolean;
+  /** Length of each ranked list before fusion. */
+  listSize: number;
+  /** Candidates sent to the judge. */
+  pool: number;
+  /**
+   * The top N of every list are guaranteed a place in the pool. Fusion alone
+   * favours candidates that are middling on several signals over one that is
+   * outstanding on a single signal, and that one is often the interesting match.
+   */
+  reservePerList: number;
+  /** Lowest grade worth showing. */
+  minGrade: Grade;
+  /** Weighted-sum threshold used only when the judge is unavailable. */
+  vectorFloor: number;
+  maxMatches: number;
+};
+
+export const DEFAULT_MATCHING: MatchingConfig = {
+  strategy: "fused",
+  lexical: true,
+  listSize: 20,
+  pool: 20,
+  reservePerList: 3,
+  minGrade: 2,
+  vectorFloor: 0.45,
+  maxMatches: 5,
+};
 
 export type Email =
   | {
@@ -73,8 +129,9 @@ export interface Deps {
   db: Db;
   sessions: Sessions;
   embedder: Embedder;
-  ranker: Ranker;
-  moderator: Moderator;
+  reviewer: Reviewer;
+  judge: Judge;
+  matching: MatchingConfig;
   mailer: Mailer;
   now(): Date;
 }

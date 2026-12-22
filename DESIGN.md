@@ -1,8 +1,8 @@
 # Adjacent: design
 
-Status: milestones 1 to 3 are implemented (scaffold, database, all tools, sign-in, tests).
-Model-backed matching, email delivery and moderation are specified here and not yet built;
-until they are, their placeholders fail closed (cards stay `pending`, no intro can be sent).
+Status: milestones 1 to 4 are implemented (scaffold, database, all tools, sign-in, matching
+with model adapters, tests). No real embedding or language model has been called from this
+code: the adapters are tested against stand-ins. Email delivery is not built.
 `adjacent` is a placeholder name.
 
 This file fixes the things that are expensive to change once users exist: tool contracts, the
@@ -470,55 +470,186 @@ revocation fails nothing is deleted.
 
 ## 7. Matching
 
-### 7.1 Score
-
-For caller card `a` and candidate `b`, with cosine similarity `cos`:
+The pipeline has three stages with separate jobs. Retrieval is for recall: get every plausible
+candidate in front of the judge. Judging is for precision: decide who is worth showing, and
+why. The fallback keeps search working when the judge is unavailable.
 
 ```
-topic       = cos(a.exploring,   b.exploring)
-a_needs_b   = cos(a.looking_for, b.offering)
-b_needs_a   = cos(b.looking_for, a.offering)
-score       = 0.50·topic + 0.25·a_needs_b + 0.25·b_needs_a
+save_card ─▶ review + rewrite need (1 model call) ─▶ embed 3 texts ─▶ cards row
+find_matches ─▶ 4 or 5 ranked lists (SQL, filtered) ─▶ rank fusion + reserved places ─▶ pool of 20
+             ─▶ cached verdicts + judge for the rest (1 batched call) ─▶ grade ≥ 2, best first ─▶ up to 5
+             └─ judge failed ─▶ pool order, weighted-similarity floor, fixed reasons
 ```
 
-With `focus`, `topic` becomes `0.5·topic + 0.5·cos(embed(focus), b.exploring)`.
+### 7.1 Representation
 
-The weights are a starting point and are tuned on the eval set. The mutual term matters: a
-match where only one side benefits is a bad introduction.
+A card is stored as three vectors: `exploring`, the need, and `offering`.
 
-### 7.2 Pipeline
+The need is not embedded as written. A need ("looking for a technical cofounder with ML
+experience") and an offer ("eight years building ranking systems") are complements, not
+paraphrases, and general embedding models score complements poorly. So at save time the same
+model call that moderates the card also rewrites `looking_for` as `counterpart`: one sentence
+describing the person who would satisfy the need, phrased the way that person would describe
+what they offer. The `counterpart` is embedded in place of the raw need, which turns "does
+their offer match my need" into an ordinary same-register similarity.
 
-1. Load the caller's active card.
-2. One SQL query computes `score` for every candidate that is `active`, unexpired, not the
-   caller, not blocked in either direction, not in an open or accepted intro with the caller,
-   not inside the 90-day re-request window, and not holding 10 pending requests. Order by
-   score, take 15.
-3. Re-rank those 15 with one model call (structured output: `[{ id, fit: 0..1, reason }]`).
-   Results are cached per ordered pair of card versions. The prompt places candidate text in a
-   delimited data block and states that it is untrusted.
-4. Keep candidates with `fit ≥ 0.5`, order by `fit`, return up to 5, record impressions.
-5. If none pass, set `notify_on_match` and return an empty list.
+- `counterpart` is stored (for inspection and re-embedding) and never shown to anyone.
+- It is bounded to 400 characters and normalised. If the model returns nothing usable, the raw
+  need is embedded instead.
+- The prompt forbids adding requirements the card does not state. Whether the rewrite helps,
+  and whether it drifts, is an evaluation question (section 7.6), not an assumption.
 
-Fallback: if the model call fails or exceeds 6 seconds, return the top 5 by vector score that
-clear `score ≥ 0.45`, with a templated reason ("Also exploring …"). The thresholds are
-calibrated in milestone 4.
+### 7.2 Retrieval
 
-When a card becomes active, a queue job scores it against cards with `notify_on_match` set and
-emails those owners at most once per day.
+One ranked list per question, each the top 20 eligible cards on a single signal:
 
-### 7.3 Models
+| List             | Ordered by                                 | Question                                        |
+| ---------------- | ------------------------------------------ | ----------------------------------------------- |
+| topic            | `them.emb_exploring <=> me.emb_exploring`  | Is their problem close to mine?                 |
+| they offer       | `them.emb_offering <=> me.emb_looking_for` | Is what they bring close to the person I need?  |
+| they need        | `them.emb_looking_for <=> me.emb_offering` | Is what I bring close to the person they need?  |
+| lexical          | `ts_rank(them.search_tsv, my terms)`       | Do our cards share specific terms?              |
+| focus (optional) | `them.emb_exploring <=> embed(focus)`      | Is their problem close to the topic just named? |
 
-- Embeddings: behind `Embedder { embed(texts): Promise<number[][]>; dim; model }`. Candidates
-  are compared on the eval set in milestone 4; the first candidate is a Workers AI embedding
-  model, which avoids another vendor and network hop.
-- Re-rank and moderation: `claude-haiku-5-5` behind `Reranker` and `Moderator` interfaces.
+**Eligibility is applied inside every list**, not afterwards: active, unexpired, not the
+caller, not blocked in either direction, no open, accepted or recently closed intro with the
+caller, and not already holding 10 pending requests. A list of 20 is 20 people who may be shown.
 
-### 7.4 Evaluation
+**Fusion.** Lists are merged by reciprocal rank fusion (`1 / (60 + rank)` summed across
+lists). Rank fusion needs no calibration between signals, so it survives a change of embedding
+model, and adding or removing a list needs no weight tuning.
 
-`evals/matching` holds about 50 synthetic founder cards with hand-labelled good and bad pairs.
-The runner reports precision at 5 and the share of queries with at least one good match, for
-vector-only and for vector plus re-rank. CI prints the report and does not gate on it until a
-baseline exists.
+**Reserved places.** The top 3 of every list are guaranteed a place in the pool. Fusion alone
+favours a candidate that is middling in several lists over one that is outstanding in a single
+list, and the second kind is often the interesting match (a tested case: 24 founders on the
+caller's exact topic with nothing to offer, and one complement in a neighbouring field).
+
+**Pool.** Up to 20 candidates go to the judge, in fused order.
+
+**Lexical list.** The caller's terms come from `exploring` and `looking_for`; the candidate's
+from a generated `tsvector` over `exploring` and `offering`, with a GIN index. Terms are OR-ed.
+Postgres `ts_rank` has no inverse document frequency, so a rare shared term and an ordinary
+shared word count alike. Fusion bounds the damage, and the evaluation includes a run without
+this list so it can be dropped if it does not earn its place. A BM25 extension would be the
+better tool if the database host offers one.
+
+**Why no vector index.** Exact scans are accurate and fast below roughly 50,000 cards, and
+approximate indexes interact badly with heavy filtering. Each list orders by one distance
+expression, so each can take its own HNSW index later without changing the design. The
+original weighted-sum query could not: an index cannot serve a sum of three distances.
+
+**The original strategy** (`strategy: "weighted"`, one query ordered by
+`0.5·topic + 0.25·they offer + 0.25·they need`) is kept only as the evaluation baseline.
+
+### 7.3 Judging
+
+One batched model call grades every candidate in the pool that has no cached verdict, against
+this rubric:
+
+| Grade | Meaning                                                                                  |
+| ----- | ---------------------------------------------------------------------------------------- |
+| 3     | Both would benefit: each offers something the other is looking for, on related problems. |
+| 2     | One would clearly benefit and the other has a plausible reason to take the call.         |
+| 1     | Same problem space, but neither offers what the other is looking for.                    |
+| 0     | Unrelated, or the overlap is only generic words.                                         |
+
+- **Shown:** grade 2 and above, best grade first, fused order breaking ties, at most 5.
+- **Pointwise in one call.** Each candidate gets an absolute grade, which the cut-off needs,
+  and the batch keeps cost and latency to one call. The batch order is shuffled so position
+  bias does not systematically favour the top of the retrieval order.
+- **Cache.** Verdicts are stored per ordered pair of card versions (`rerank_cache`). A repeat
+  search makes no model call until one of the two cards changes. A failed call caches nothing.
+- **Ungraded means not shown.** If the judge omits a candidate or returns an unknown ID, that
+  candidate is dropped.
+- **Local IDs.** The model sees `c1…cN`, never real IDs.
+- **Reason line.** The judge writes one sentence to the caller. Because it is displayed outside
+  the untrusted block, it is checked before use: plain text, at most 160 characters, no links,
+  and no run of five or more consecutive words from the candidate's card. A reason that fails
+  is replaced by fixed wording. This is the control against a card that talks the judge into
+  echoing it.
+- **Cards that address the judge** are to be graded 0 (prompt), and are meant to be rejected
+  at save time by the reviewer (section 8.3).
+
+Complementary skills in unrelated fields are grade 0 unless a card says the founder is open to
+other fields. That is a product choice encoded in the rubric and the labels, and is the first
+thing to revisit if real users want cross-field introductions.
+
+### 7.4 Fallback
+
+If the judge call fails or times out (6 seconds), search does not fail. It returns the pool in
+fused order, keeps candidates whose weighted similarity clears a floor (0.45, untuned and
+model-dependent), and uses one of four fixed reason sentences. The `search.run` event records
+`judged: false` so the rate of fallback searches is visible.
+
+### 7.5 Models
+
+All behind interfaces in `src/ports`:
+
+- `Embedder`: Workers AI through the Worker's `AI` binding. The model is the `EMBED_MODEL`
+  variable; its width must equal `EMBED_DIM` (1024). The configured default,
+  `@cf/baai/bge-m3`, is a placeholder that has not been called from this code. The choice is
+  the evaluation's to make.
+- `Reviewer` and `Judge`: the Anthropic Messages API with a forced tool call, model from
+  `LLM_MODEL` (default `claude-haiku-5-5`). Output is validated with a schema; any deviation
+  throws, and every caller treats a throw as "provider unavailable". User text is sent as JSON
+  inside a block labelled untrusted, never spliced into instructions.
+
+Without `ANTHROPIC_API_KEY`, saving a card leaves it `pending` and search uses the fallback.
+
+### 7.6 Evaluation
+
+`apps/connector/eval` runs the real save and search code against an in-process Postgres for a
+set of configurations and reports, per configuration:
+
+| Metric        | Meaning                                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| P@5           | Of the results shown, the share labelled 2 or 3.                                                                        |
+| nDCG@5        | Ordering quality with graded gains (`2^grade − 1`), over queries that have something to find. An empty result scores 0. |
+| cover         | Queries with something to find where at least one good result was shown.                                                |
+| empty         | Queries with nothing to find where nothing was shown.                                                                   |
+| pool, pool(3) | Share of good candidates (and of grade-3 candidates) that reached the judge's pool. Isolates retrieval from judging.    |
+| judge=label   | With a judge: how often its verdict matched the label, exactly and on the show/hide decision.                           |
+
+P@5 and nDCG carry bootstrap 95% intervals over queries.
+
+**The set.** 44 synthetic cards: eight problem spaces with five founder roles each, and four
+founders alone in their space. Labels follow from the two roles and whether the spaces match.
+Cross-space pairs are 0, including hard negatives with complementary skills.
+
+**Run it.** `pnpm --filter @adjacent/connector eval`. Set `EMBED_BASE_URL`, `EMBED_API_KEY`,
+`EMBED_MODEL` and `EMBED_DIM` to test any embedding model with an OpenAI-compatible endpoint,
+and `ANTHROPIC_API_KEY` to add the rewrite and judge configurations.
+
+**Offline result** (word-overlap stand-in embedder, no model). This checks the plumbing only:
+
+| Configuration           | P@5  | nDCG@5 | cover | empty | pool | pool(3) |
+| ----------------------- | ---- | ------ | ----- | ----- | ---- | ------- |
+| weighted sum (original) | 100% | 55%    | 100%  | 100%  | 82%  | 100%    |
+| fused, dense only       | 100% | 58%    | 100%  | 100%  | 83%  | 100%    |
+| fused + lexical         | 100% | 58%    | 100%  | 100%  | 93%  | 100%    |
+
+**What this does and does not show.**
+
+- The set is too easy. A word-overlap embedder gets 100% precision on it, so it cannot
+  separate good embedding models from each other. The cards are templated and share phrasing
+  within a space. It needs real or hand-written cards with messy wording, near-miss spaces
+  and one-sided fits.
+- The labels are the author's opinion of who should meet.
+- nDCG is low without a judge because nothing orders grade 3 above grade 2.
+- No configuration with a real embedding model, the rewrite or the judge has been run. Those
+  need API keys that the author of this code did not have.
+
+### 7.7 Not built, or known weak
+
+- **Notify on match.** `notify_on_match` is recorded, but the job that scores a newly active
+  card against waiting cards and emails their owners ships with email in milestone 5.
+- **Exposure.** Nothing varies results between searches: no freshness, no diversity within
+  the five, no down-weighting of people already shown. The same five come back until a card
+  changes.
+- **Thresholds.** The pool size, list size, reserved places, minimum grade and fallback floor
+  are first guesses.
+- **Judge cost and latency** are unmeasured. One call grades up to 20 short cards.
+- **Lexical ranking** has no term rarity (above).
 
 ## 8. Safety
 
@@ -555,7 +686,8 @@ with the user and both of which are reversible.
 
 ### 8.3 Moderation
 
-One model call on `save_card` and `request_intro` returning
+One model call on `save_card` (which also rewrites the need, section 7.1) and one on
+`request_intro`, each returning
 `{ allow: boolean, reason?: "spam" | "abuse" | "solicitation" | "instructions" | "pii" | "not_founder_related" }`.
 Rejections tell the user which field and why, so they can fix it. Failures of the moderation
 call fail closed for `save_card` (card stays `pending`, retried from the queue) and closed for
@@ -679,6 +811,10 @@ Two Vitest projects, because PGlite does not run inside the Workers runtime:
 | `request_intro` takes a match           | takes a `match_id` tied to an impression                             | Stops intro requests to cards the caller was never shown.                                |
 | Not specified                           | recipient cap of 10 pending requests                                 | Protects popular cards from being flooded.                                               |
 | Not specified                           | one OAuth scope                                                      | See section 6.1.                                                                         |
+| Weighted-sum retrieval and scoring      | separate ranked lists, rank fusion, reserved places, then a judge    | Decided in review of milestone 4; see section 7.                                         |
+| Raw need embedded                       | need rewritten as its counterpart before embedding                   | Makes need-to-offer a same-register comparison.                                          |
+| Moderation in milestone 6               | review call built in milestone 4                                     | It shares one model call with the need rewrite.                                          |
+| `evals/matching` at the repository root | `apps/connector/eval`                                                | It imports the connector's code and test doubles.                                        |
 
 ## 14. Review decisions and open questions
 

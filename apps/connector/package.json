@@ -8,7 +8,8 @@
     "test": "pnpm types && vitest run",
     "types": "wrangler types --strict-vars=false",
     "deploy:staging": "wrangler deploy --env staging",
-    "deploy:production": "wrangler deploy --env production"
+    "deploy:production": "wrangler deploy --env production",
+    "eval": "tsx eval/run.ts"
   },
   "dependencies": {
     "@adjacent/db": "workspace:*",
@@ -25,6 +26,7 @@
     "@electric-sql/pglite-pgvector": "0.1.3",
     "@modelcontextprotocol/client": "2.4.0",
     "@types/node": "^22.20.8",
+    "tsx": "4.23.16",
     "typescript": "7.1.2",
     "vitest": "5.1.2",
     "wrangler": "4.176.0"

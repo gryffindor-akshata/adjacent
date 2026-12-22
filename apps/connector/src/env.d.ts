@@ -5,6 +5,8 @@ interface SecretsAndInjected {
   GOOGLE_CLIENT_SECRET: string;
   /** 32+ random characters. Signs the "consent remembered" cookie. */
   CONSENT_SECRET: string;
+  /** Review, need rewriting and match judging. Without it those fail closed. */
+  ANTHROPIC_API_KEY?: string;
   /** Injected by OAuthProvider into the default handler's env. */
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
 }

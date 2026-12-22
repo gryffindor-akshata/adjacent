@@ -11,8 +11,14 @@
   "vars": {
     // The URL MCP clients connect to. Every OAuth token is bound to it.
     "MCP_RESOURCE": "http://localhost:8787/mcp",
-    "ENVIRONMENT": "development"
+    "ENVIRONMENT": "development",
+    // Embedding model on Workers AI. Its output width must equal EMBED_DIM in
+    // packages/db/src/schema.ts. Provisional until the evaluation picks one.
+    "EMBED_MODEL": "@cf/baai/bge-m3",
+    // Model for card review, need rewriting and match judging.
+    "LLM_MODEL": "claude-haiku-5-5"
   },
+  "ai": { "binding": "AI" },
   // OAuth clients, grants and tokens (hashed). Replace the IDs below with the
   // ones `wrangler kv namespace create` prints; see SETUP.md.
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_DEV_KV_ID" }],
@@ -24,16 +30,19 @@
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/adjacent"
     }
   ],
-  // Still to come: queues and AI (M4/M5), rate limits (M6), static assets (M7).
+  // Still to come: queues (M5), rate limits (M6), static assets (M7).
   // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID,
-  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET.
+  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, ANTHROPIC_API_KEY.
   "env": {
     "staging": {
       "name": "adjacent-connector-staging",
       "vars": {
         "MCP_RESOURCE": "https://staging.example.invalid/mcp",
-        "ENVIRONMENT": "staging"
+        "ENVIRONMENT": "staging",
+        "EMBED_MODEL": "@cf/baai/bge-m3",
+        "LLM_MODEL": "claude-haiku-5-5"
       },
+      "ai": { "binding": "AI" },
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_STAGING_KV_ID" }],
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_STAGING_HYPERDRIVE_ID" }]
     },
@@ -41,8 +50,11 @@
       "name": "adjacent-connector",
       "vars": {
         "MCP_RESOURCE": "https://example.invalid/mcp",
-        "ENVIRONMENT": "production"
+        "ENVIRONMENT": "production",
+        "EMBED_MODEL": "@cf/baai/bge-m3",
+        "LLM_MODEL": "claude-haiku-5-5"
       },
+      "ai": { "binding": "AI" },
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_PRODUCTION_HYPERDRIVE_ID" }]
     }

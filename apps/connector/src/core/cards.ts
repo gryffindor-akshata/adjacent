@@ -3,7 +3,7 @@ import { cards } from "@adjacent/db";
 import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "../ids";
 import type { Deps, ModerationVerdict } from "../ports";
-import { CARD_FIELD, validateText } from "../safety/validate";
+import { CARD_FIELD, normalise, validateText } from "../safety/validate";
 import { ToolError } from "./errors";
 import {
   addDays,
@@ -48,6 +48,17 @@ const REJECTION_MESSAGES: Record<Exclude<ModerationVerdict, { allow: true }>["re
   not_founder_related: "Cards are for founders describing what they are building or exploring.",
 };
 
+/**
+ * The rewrite is model output derived from user text. It is never shown to
+ * anyone, only embedded, but it is still bounded and normalised before storage.
+ */
+function usableCounterpart(raw: string | null): string | null {
+  if (!raw) return null;
+  const text = normalise(raw);
+  if (text.length < 10) return null;
+  return [...text].slice(0, 400).join("");
+}
+
 export type SaveCardResult = { status: CardStatus; version: number; expires_at: string };
 
 export async function saveCard(
@@ -76,21 +87,27 @@ export async function saveCard(
     });
   }
 
-  // Moderation and embedding run inline so the card is searchable as soon as
+  // One model call reviews the card and rewrites the need; then the three
+  // texts are embedded. Both run inline so the card is searchable as soon as
   // this call returns. If either provider is unavailable the card is stored as
   // `pending` (invisible to search) for the queue to finish.
   let ready = true;
   let embeddings: number[][] | null = null;
+  let counterpart: string | null = null;
   try {
-    const verdict = await deps.moderator.check({
-      kind: "card",
-      texts: [clean.exploring, clean.looking_for, clean.offering],
-    });
-    if (!verdict.allow) {
-      await track(deps, userId, "card.rejected", { reason: verdict.reason });
-      throw new ToolError("card_rejected", REJECTION_MESSAGES[verdict.reason]);
+    const review = await deps.reviewer.reviewCard(clean);
+    if (!review.verdict.allow) {
+      await track(deps, userId, "card.rejected", { reason: review.verdict.reason });
+      throw new ToolError("card_rejected", REJECTION_MESSAGES[review.verdict.reason]);
     }
-    embeddings = await deps.embedder.embed([clean.exploring, clean.looking_for, clean.offering]);
+    counterpart = usableCounterpart(review.counterpart);
+    // The need is embedded as the person who would satisfy it, so that it sits
+    // in the same register as other people's offers (DESIGN.md section 7.1).
+    embeddings = await deps.embedder.embed([
+      clean.exploring,
+      counterpart ?? clean.looking_for,
+      clean.offering,
+    ]);
   } catch (error) {
     if (error instanceof ToolError) throw error;
     ready = false;
@@ -101,6 +118,7 @@ export async function saveCard(
     exploring: clean.exploring,
     lookingFor: clean.looking_for,
     offering: clean.offering,
+    counterpart,
     embExploring: embeddings?.[0] ?? null,
     embLookingFor: embeddings?.[1] ?? null,
     embOffering: embeddings?.[2] ?? null,

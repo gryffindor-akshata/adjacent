@@ -121,7 +121,7 @@ describe("cards", () => {
 
   it("rejects a card the moderator refuses, with an explanation the user can act on", async () => {
     const user = await world.user("Asha");
-    world.moderator.verdict = { allow: false, reason: "instructions" };
+    world.reviewer.verdict = { allow: false, reason: "instructions" };
     const reply = await user.saveCard(CARDS.healthA);
     expect(reply.error?.code).toBe("card_rejected");
     expect(reply.error?.message).toMatch(/AI assistant/);
@@ -133,12 +133,12 @@ describe("cards", () => {
     const ben = await world.user("Ben");
     await ben.saveCard(CARDS.healthB);
 
-    world.moderator.failing = true;
+    world.reviewer.failing = true;
     expect((await asha.saveCard(CARDS.healthA)).data.status).toBe("pending");
     expect((await asha.findMatches()).error?.code).toBe("card_pending");
     expect((await ben.findMatches()).data.matches).toEqual([]);
 
-    world.moderator.failing = false;
+    world.reviewer.failing = false;
     world.embedder.failing = true;
     expect((await asha.saveCard(CARDS.healthA)).data.status).toBe("pending");
   });
@@ -248,19 +248,19 @@ describe("find_matches", () => {
     expect(found.text.indexOf(hostile, at + 1)).toBe(-1);
   });
 
-  it("ignores a ranker that returns unknown cards, and hides internal errors", async () => {
-    const { asha } = await pair();
-    world.setRanker({ rank: async () => [{ cardId: "not-a-card", fit: 1, reason: "made up" }] });
-    expect((await asha.findMatches()).data.matches).toEqual([]);
-
-    world.setRanker({
-      rank: async () => {
-        throw new Error("secret connection string postgres://user:pw@host");
-      },
+  it("hides internal errors from the client", async () => {
+    const { asha, ben, matchId } = await pair();
+    const { data } = await asha.call<{ intro_id: string }>("request_intro", {
+      match_id: matchId,
+      note: NOTE,
     });
-    const failed = await asha.findMatches();
+    world.flags.mailFails = true;
+    const failed = await ben.call("respond_to_intro", {
+      intro_id: data.intro_id,
+      action: "accept",
+    });
     expect(failed.error?.code).toBe("temporarily_unavailable");
-    expect(JSON.stringify(failed)).not.toContain("secret");
+    expect(JSON.stringify(failed)).not.toContain("hunter2");
   });
 
   it("limits searches per day", async () => {
@@ -379,11 +379,11 @@ describe("introductions", () => {
       (await send("Message me on founder@example.com so we can talk about this")).error?.code,
     ).toBe("validation_failed");
 
-    world.moderator.verdict = { allow: false, reason: "solicitation" };
+    world.reviewer.verdict = { allow: false, reason: "solicitation" };
     expect((await send(NOTE)).error?.code).toBe("validation_failed");
 
-    world.moderator.verdict = { allow: true };
-    world.moderator.failing = true;
+    world.reviewer.verdict = { allow: true };
+    world.reviewer.failing = true;
     expect((await send(NOTE)).error?.code).toBe("temporarily_unavailable");
 
     expect(world.outbox).toHaveLength(0);

@@ -8,9 +8,10 @@ A connector for Claude and ChatGPT that introduces founders who are exploring th
 
 ## Status
 
-Milestone 3 of 7. Sign-in works end to end in tests and all nine tools are served to signed-in
-users. Embeddings, model re-ranking, email and moderation are not wired yet, so a saved card
-stays `pending` and no introduction can be sent. See [`SETUP.md`](SETUP.md) to run and deploy.
+Milestone 4 of 7. Sign-in, all nine tools and the matching pipeline (need rewriting, fused
+retrieval, model judge with cache and fallback) are implemented and tested against stand-ins.
+No real model has been called yet and email is not built. See [`SETUP.md`](SETUP.md) to run
+and deploy, and DESIGN.md section 7 for how matching works.
 
 ## Layout
 
@@ -18,7 +19,7 @@ stays `pending` and no introduction can be sent. See [`SETUP.md`](SETUP.md) to r
 apps/connector   Cloudflare Worker: MCP endpoint, OAuth, intro pages
 apps/site        static landing, privacy, terms, docs (milestone 7)
 packages/db      Drizzle schema and generated SQL migrations
-evals/matching   labelled card pairs and runner (milestone 4)
+apps/connector/eval   labelled synthetic cards and the evaluation runner
 ```
 
 ## Develop
@@ -31,6 +32,7 @@ pnpm lint        # biome
 pnpm typecheck   # generates Worker types, then tsc
 pnpm test        # vitest: tools against PGlite (node), HTTP layer in the Workers runtime
 pnpm dev         # wrangler dev on http://localhost:8787
+pnpm --filter @adjacent/connector eval   # matching evaluation (offline by default)
 ```
 
 After changing `packages/db/src/schema.ts`, run `pnpm --filter @adjacent/db generate` and commit

@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   index,
   integer,
   jsonb,
@@ -31,6 +32,8 @@ export const cardStatus = pgEnum("card_status", [
   "rejected",
 ]);
 export const introStatus = pgEnum("intro_status", ["pending", "accepted", "declined", "expired"]);
+
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
 const ts = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -61,9 +64,19 @@ export const cards = pgTable(
     exploring: text("exploring").notNull(),
     lookingFor: text("looking_for").notNull(),
     offering: text("offering").notNull(),
+    // `looking_for` rewritten by a model as a description of the person who
+    // would satisfy it, phrased like an `offering`. Never shown to anyone: it
+    // exists so a need can be compared with other people's offers in the same
+    // register. Null when the rewrite was unavailable and the raw text was embedded.
+    counterpart: text("counterpart"),
     embExploring: vector("emb_exploring", { dimensions: EMBED_DIM }),
+    // Embedding of `counterpart` (or of `looking_for` when there is no rewrite).
     embLookingFor: vector("emb_looking_for", { dimensions: EMBED_DIM }),
     embOffering: vector("emb_offering", { dimensions: EMBED_DIM }),
+    // What this person works on and brings, for lexical matching of rare terms.
+    searchTsv: tsvector("search_tsv").generatedAlwaysAs(
+      sql`to_tsvector('english', exploring || ' ' || offering)`,
+    ),
     embedModel: text("embed_model"),
     version: integer("version").notNull().default(1),
     status: cardStatus("status").notNull().default("pending"),
@@ -77,6 +90,7 @@ export const cards = pgTable(
     check("cards_looking_for_len", sql`char_length(${t.lookingFor}) between 20 and 280`),
     check("cards_offering_len", sql`char_length(${t.offering}) between 20 and 280`),
     index("cards_active").on(t.status, t.expiresAt).where(sql`${t.status} = 'active'`),
+    index("cards_search_tsv").using("gin", t.searchTsv),
   ],
 );
 
@@ -162,6 +176,8 @@ export const reports = pgTable(
   (t) => [index("reports_card").on(t.cardId)],
 );
 
+// The judge's verdict on showing card B to the owner of card A, keyed by both
+// versions so an edit to either card invalidates it. `score` holds the grade (0 to 3).
 export const rerankCache = pgTable(
   "rerank_cache",
   {

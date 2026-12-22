@@ -7,13 +7,15 @@ treat the first pass as a verification run and note anything that differs.
 Command names are for Wrangler 4. If one has changed, `wrangler <command> --help` shows the
 current form.
 
-## What works after this (milestone 3)
+## What works after this (milestone 4)
 
 - Sign-in with Google from Claude, ChatGPT or the MCP Inspector.
-- `get_my_card`, `set_card_status`, `list_intros`, `delete_my_data`.
-- `save_card` stores the card as **pending**: embeddings (milestone 4) and moderation
-  (milestone 6) are not wired yet, so nothing becomes searchable and no introduction can be
-  sent. This is deliberate. The placeholders fail closed.
+- Saving a card, searching and getting graded matches, once `ANTHROPIC_API_KEY` is set and
+  the `AI` binding is available.
+- Without `ANTHROPIC_API_KEY`: a saved card stays **pending** and search uses the vector
+  fallback. The missing pieces fail closed.
+- Introductions can be requested and answered, but **no email is sent** until milestone 5.
+  Responses work through `list_intros` and `respond_to_intro` in the assistant.
 
 ## 1. Prerequisites
 
@@ -80,7 +82,12 @@ only custom host the MCP endpoint will answer on. Changing it later signs everyo
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 npx wrangler secret put CONSENT_SECRET      # value: openssl rand -base64 48
+npx wrangler secret put ANTHROPIC_API_KEY   # review, need rewriting, match judging
 ```
+
+The embedding model runs on Workers AI through the `AI` binding declared in `wrangler.jsonc`;
+it needs no key. `wrangler dev` calls the real Workers AI service for it, which requires being
+logged in.
 
 For local development create `apps/connector/.dev.vars` (already git-ignored):
 
@@ -88,6 +95,7 @@ For local development create `apps/connector/.dev.vars` (already git-ignored):
 GOOGLE_CLIENT_ID=…
 GOOGLE_CLIENT_SECRET=…
 CONSENT_SECRET=…
+ANTHROPIC_API_KEY=…
 ```
 
 ## 6. Run locally
@@ -123,9 +131,26 @@ pnpm --filter @adjacent/connector deploy:staging
       ([Claude's instructions](https://claude.com/docs/connectors/custom/remote-mcp)). The
       consent page names Claude and shows `claude.ai` as the destination.
 - [ ] In a chat, ask for your card. `get_my_card` returns "no card yet".
-- [ ] Save a card. It reports `pending`. A `users` row and a `cards` row exist in Postgres.
+- [ ] Save a card. It reports `active`, and the `cards` row has a `counterpart` and three
+      non-null embedding columns.
+- [ ] From a second Google account, save a complementary card and search. The first founder
+      appears with a reason line. Search again: no new row in `rerank_cache`.
 - [ ] Ask to delete your data. The rows are gone and the connector asks you to sign in again.
 - [ ] Repeat the connection in ChatGPT's developer mode.
+
+## Choosing the embedding model
+
+`pnpm --filter @adjacent/connector eval` compares configurations on the labelled set (see
+DESIGN.md section 7.6). To test a model, point it at any OpenAI-compatible embeddings
+endpoint:
+
+```sh
+EMBED_BASE_URL=https://…/v1 EMBED_API_KEY=… EMBED_MODEL=… EMBED_DIM=1024 \
+ANTHROPIC_API_KEY=… pnpm --filter @adjacent/connector eval
+```
+
+A model of a different width works in the evaluation. Using it in the Worker means changing
+`EMBED_DIM` in `packages/db/src/schema.ts`, generating a migration, and setting `EMBED_MODEL`.
 
 ## Not yet verified anywhere
 
@@ -134,6 +159,9 @@ These paths are covered by tests with stand-ins and have not met the real servic
 - **Hyperdrive and postgres.js inside the deployed Worker.** Tests use an in-process Postgres
   in Node. The first staging run is the first real connection. If queries hang or connections
   leak, `openDb` in `apps/connector/src/runtime.ts` is the place to look.
+- **Workers AI and the Anthropic API.** The adapters are tested against stand-ins for the
+  request and response shapes. The default embedding model name and its 1024 width, and the
+  forced-tool request to the Messages API, have not been exercised against the real services.
 - **Google's real endpoints.** Tests use a fake Google that signs its own tokens.
 - **Claude's and ChatGPT's real OAuth clients**, including whether Claude uses a client
   metadata document or dynamic registration against this server.
