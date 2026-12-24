@@ -38,6 +38,12 @@
   // UTC. Hourly: expire cards and requests. Daily: feedback emails and
   // retention. Weekly (Monday): digest. Must match CRON in src/index.ts.
   "triggers": { "crons": ["0 * * * *", "15 3 * * *", "30 4 * * 1"] },
+  // Per signed-in user on the MCP endpoint, and per IP on the pages a stranger
+  // can reach. The namespace IDs are arbitrary integers, unique per account.
+  "ratelimits": [
+    { "name": "USER_LIMITER", "namespace_id": "9101", "simple": { "limit": 60, "period": 60 } },
+    { "name": "IP_LIMITER", "namespace_id": "9102", "simple": { "limit": 30, "period": 60 } }
+  ],
   // OAuth clients, grants and tokens (hashed). Replace the IDs below with the
   // ones `wrangler kv namespace create` prints; see SETUP.md.
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_DEV_KV_ID" }],
@@ -49,7 +55,7 @@
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/adjacent"
     }
   ],
-  // Still to come: rate limits (M6), static assets (M7).
+  // Still to come: static assets (M7).
   // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID,
   // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, ANTHROPIC_API_KEY, LINK_SECRET,
   // RESEND_API_KEY.
@@ -77,6 +83,10 @@
         ]
       },
       "triggers": { "crons": ["0 * * * *", "15 3 * * *", "30 4 * * 1"] },
+      "ratelimits": [
+        { "name": "USER_LIMITER", "namespace_id": "9201", "simple": { "limit": 60, "period": 60 } },
+        { "name": "IP_LIMITER", "namespace_id": "9202", "simple": { "limit": 30, "period": 60 } }
+      ],
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_STAGING_KV_ID" }],
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_STAGING_HYPERDRIVE_ID" }]
     },
@@ -103,6 +113,10 @@
         ]
       },
       "triggers": { "crons": ["0 * * * *", "15 3 * * *", "30 4 * * 1"] },
+      "ratelimits": [
+        { "name": "USER_LIMITER", "namespace_id": "9301", "simple": { "limit": 60, "period": 60 } },
+        { "name": "IP_LIMITER", "namespace_id": "9302", "simple": { "limit": 30, "period": 60 } }
+      ],
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_PRODUCTION_HYPERDRIVE_ID" }]
     }

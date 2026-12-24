@@ -139,6 +139,13 @@ export function installRuntime(google: FakeGoogle) {
   const usersBySub = new Map<string, { id: string; identity: GoogleIdentity }>();
   const toolCalls: string[] = [];
   const captured: { sessions?: Sessions } = {};
+  const limited = { users: new Set<string>(), addresses: new Set<string>() };
+  const world = {
+    limits: {
+      user: async (userId: string) => !limited.users.has(userId),
+      ip: async (address: string) => !limited.addresses.has(address),
+    },
+  };
 
   const brokenDb = new Proxy(
     {},
@@ -188,10 +195,11 @@ export function installRuntime(google: FakeGoogle) {
         throw new Error("no job context in this runtime");
       },
       linkSecret: null,
+      limits: world.limits,
     };
   });
 
-  return { usersBySub, toolCalls, captured };
+  return { usersBySub, toolCalls, captured, limited };
 }
 
 export async function pkce() {

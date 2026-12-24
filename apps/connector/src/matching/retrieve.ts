@@ -1,4 +1,4 @@
-import { blocks, cards, intros, users } from "@adjacent/db";
+import { blocks, cards, intros, rerankCache, users } from "@adjacent/db";
 import { and, asc, desc, eq, gt, inArray, isNotNull, ne, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { addDays, cardFields, LIMITS } from "../core/shared";
@@ -100,6 +100,30 @@ export async function lexicalList(deps: Deps, userId: string, limit: number): Pr
   return rows.map((row) => row.id);
 }
 
+/**
+ * Cards already judged worth showing to this version of the caller's card.
+ * Carrying them into the pool costs nothing (the verdict is cached) and keeps
+ * a known good match from dropping out when newer cards crowd the lists. It is
+ * also how a match suggested by an admin reaches the search results.
+ */
+async function knownGood(deps: Deps, userId: string, limit: number): Promise<string[]> {
+  const rows = await deps.db
+    .select({ id: rerankCache.cardB })
+    .from(rerankCache)
+    .innerJoin(
+      me,
+      and(
+        eq(me.userId, userId),
+        eq(rerankCache.cardA, me.id),
+        eq(rerankCache.versionA, me.version),
+      ),
+    )
+    .where(sql`${rerankCache.score} >= ${deps.matching.minGrade}`)
+    .orderBy(desc(rerankCache.score), desc(rerankCache.createdAt))
+    .limit(limit);
+  return rows.map((row) => row.id);
+}
+
 /** Loads full candidates, with their component similarities, in the given order. */
 async function hydrate(
   deps: Deps,
@@ -165,6 +189,7 @@ async function hydrate(
  *   they need    is what I bring close to the person they described needing?
  *   lexical      do our cards share specific terms?
  *   focus        (optional) is their problem close to the topic I just named?
+ *   known good   cards already judged worth showing to this version of my card
  */
 async function fused(deps: Deps, userId: string, focus: number[] | null): Promise<Candidate[]> {
   const { listSize, pool, reservePerList, lexical: useLexical } = deps.matching;
@@ -176,6 +201,7 @@ async function fused(deps: Deps, userId: string, focus: number[] | null): Promis
     focus
       ? nearest(deps, userId, sql`${cards.embExploring} <=> ${literal(focus)}`, listSize)
       : Promise.resolve([]),
+    knownGood(deps, userId, reservePerList),
   ]);
   const order = reciprocalRankFusion(lists.filter((list) => list.length > 0));
   // Reserved places first, then the best of the rest, all kept in fused order.

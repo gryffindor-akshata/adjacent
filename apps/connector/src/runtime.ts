@@ -35,6 +35,8 @@ export type Runtime = {
   jobContext(): JobContext;
   /** Signs email links. Null until LINK_SECRET is set, in which case link pages are off. */
   linkSecret: string | null;
+  /** Each returns false when the caller should be told to slow down. */
+  limits: { user(userId: string): Promise<boolean>; ip(address: string): Promise<boolean> };
 };
 
 export const PRODUCT_NAME = "Adjacent";
@@ -179,5 +181,12 @@ function productionRuntime(env: Env): Runtime {
       },
     }),
     linkSecret: env.LINK_SECRET ?? null,
+    limits: {
+      // Without the bindings (local development) nothing is limited.
+      user: async (userId) =>
+        env.USER_LIMITER ? (await env.USER_LIMITER.limit({ key: userId })).success : true,
+      ip: async (address) =>
+        env.IP_LIMITER ? (await env.IP_LIMITER.limit({ key: address })).success : true,
+    },
   };
 }

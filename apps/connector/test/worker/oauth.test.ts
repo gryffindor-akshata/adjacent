@@ -422,3 +422,56 @@ describe("sessions", () => {
     expect(refresh.status).toBe(400);
   });
 });
+
+describe("rate limits", () => {
+  const ping = (token: string) =>
+    send("/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    });
+
+  it("slows one signed-in user down without affecting another", async () => {
+    const dana = await signIn(google, { sub: "google-dana", email: "dana@example.test" });
+    const eli = await signIn(google, { sub: "google-eli", email: "eli@example.test" });
+    world.limited.users.add(world.usersBySub.get("google-dana")?.id ?? "");
+
+    const limited = await ping(dana.tokens.access_token);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("60");
+    expect((await ping(eli.tokens.access_token)).status).not.toBe(429);
+    world.limited.users.clear();
+    expect((await ping(dana.tokens.access_token)).status).not.toBe(429);
+  });
+
+  it("limits the public sign-in and link pages by address, and nothing else", async () => {
+    world.limited.addresses.add("203.0.113.9");
+    const from = { headers: { "cf-connecting-ip": "203.0.113.9" } };
+    for (const path of [
+      "/authorize?client_id=x",
+      "/oauth/token",
+      "/callback?state=x",
+      "/i/token",
+      "/admin",
+    ]) {
+      expect((await send(path, from)).status, path).toBe(429);
+    }
+    expect((await send("/healthz", from)).status).toBe(200);
+    expect(
+      (await send("/authorize?client_id=x", { headers: { "cf-connecting-ip": "203.0.113.10" } }))
+        .status,
+    ).not.toBe(429);
+    world.limited.addresses.clear();
+  });
+});
+
+describe("admin pages", () => {
+  it("do not exist until access is configured", async () => {
+    expect((await send("/admin")).status).toBe(404);
+    expect((await send("/admin/match", { method: "POST" })).status).toBe(404);
+  });
+});

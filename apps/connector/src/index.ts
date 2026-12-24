@@ -5,6 +5,8 @@ import {
   type OAuthProviderOptions,
 } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler, getMcpAuthContext } from "agents/mcp/server";
+import { accessConfig, adminFromRequest } from "./admin/access";
+import { handleAdmin } from "./admin/pages";
 import { handleAuth } from "./auth/handler";
 import { expireStale, purge, sendDigests, sendFeedbackRequests } from "./core/background";
 import { handleJob, retryDelay } from "./jobs/handle";
@@ -23,8 +25,12 @@ const resource = new URL(workerEnv.MCP_RESOURCE);
  * that it was issued for this resource before a request gets here.
  */
 const mcp: ExportedHandler<Env> = {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const runtime = getRuntime(env);
+    // OAuthProvider puts the token's props on the context before calling us.
+    const caller = (ctx as ExecutionContext & { props?: { userId?: unknown } }).props?.userId;
+    if (typeof caller === "string" && !(await runtime.limits.user(caller)))
+      return tooManyRequests();
     // A handler per request so the server factory can close over this
     // request's dependencies. Construction is cheap; the server itself was
     // already per-request.
@@ -57,6 +63,7 @@ const mcp: ExportedHandler<Env> = {
 const site: ExportedHandler<Env> = {
   async fetch(request, env) {
     const runtime = getRuntime(env);
+    const { pathname } = new URL(request.url);
     const auth = await handleAuth(request, env, runtime);
     if (auth) return auth;
 
@@ -68,7 +75,22 @@ const site: ExportedHandler<Env> = {
       if (linked) return linked;
     }
 
-    const { pathname } = new URL(request.url);
+    // Admin pages exist only when Access is configured, and only for a
+    // verified assertion naming an allowed address. Everyone else gets the
+    // same 404 as any unknown path.
+    const access = accessConfig(env);
+    if (access && runtime.linkSecret && (pathname === "/admin" || pathname.startsWith("/admin/"))) {
+      const admin = await adminFromRequest(request, access, runtime.fetch, runtime.now());
+      if (admin) {
+        const page = await handleAdmin(request, {
+          deps: runtime.systemDeps(),
+          admin,
+          secret: runtime.linkSecret,
+        });
+        if (page) return page;
+      }
+    }
+
     if (pathname === "/healthz" && request.method === "GET") {
       return Response.json({
         ok: true,
@@ -113,8 +135,42 @@ registerOAuthApi((env) => getOAuthApi(oauthOptions, env));
 /** Cron expressions from wrangler.jsonc. Times are UTC. */
 export const CRON = { hourly: "0 * * * *", daily: "15 3 * * *", weekly: "30 4 * * 1" } as const;
 
+/** Paths a stranger can hit without a token: sign-in, token exchange, email links, admin. */
+const IP_LIMITED = /^\/(authorize|callback|oauth\/|i\/|f\/|u\/|admin)/;
+
+function tooManyRequests(): Response {
+  return new Response("Too many requests. Try again in a minute.", {
+    status: 429,
+    headers: { "retry-after": "60", "cache-control": "no-store" },
+  });
+}
+
 export default {
-  fetch: (request, env, ctx) => provider.fetch(request, env, ctx),
+  async fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+    if (IP_LIMITED.test(pathname)) {
+      // Set by Cloudflare's edge; cannot be spoofed by the client.
+      const address = request.headers.get("cf-connecting-ip") ?? "unknown";
+      if (!(await getRuntime(env).limits.ip(address))) return tooManyRequests();
+    }
+    try {
+      return await provider.fetch(request, env, ctx);
+    } catch (error) {
+      // Last resort. No request details beyond the path; no user text.
+      console.error(
+        JSON.stringify({
+          level: "error",
+          message: "unhandled",
+          path: pathname,
+          error: error instanceof Error ? error.name : "unknown",
+        }),
+      );
+      return new Response("Something went wrong.", {
+        status: 500,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+  },
 
   /** Background jobs: email delivery, finishing pending cards, new-match alerts. */
   async queue(batch, env) {

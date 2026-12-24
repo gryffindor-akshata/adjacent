@@ -31,6 +31,7 @@ function installSender(behaviour: (message: OutgoingEmail) => Promise<void>) {
     toolDeps: none,
     systemDeps: none,
     linkSecret: null,
+    limits: { user: async () => true, ip: async () => true },
     jobContext: () => ({
       deps: { now: () => new Date() } as Deps,
       sender: {

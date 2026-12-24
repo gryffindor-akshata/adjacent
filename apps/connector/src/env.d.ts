@@ -11,6 +11,10 @@ interface SecretsAndInjected {
   LINK_SECRET?: string;
   /** Email delivery. Without it email jobs fail and dead-letter. */
   RESEND_API_KEY?: string;
+  /** Admin pages. All three must be set, or /admin does not exist. See SETUP.md. */
+  ACCESS_TEAM_DOMAIN?: string;
+  ACCESS_AUD?: string;
+  ADMIN_EMAILS?: string;
   /** Injected by OAuthProvider into the default handler's env. */
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
 }
