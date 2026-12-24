@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Adjacent to your assistant</title>
+<meta name="description" content="How to connect Adjacent to Claude or ChatGPT, and what you can ask it.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root { color-scheme: light dark; --ink: #14213d; --muted: #5b6475; --accent: #12305c; --gold: #b7791f; --line: #d9dde5; --bg: #fbfaf7; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eef1f6; --muted: #a3acbd; --accent: #9db8e8; --gold: #f2b84b; --line: #2c3444; --bg: #10141c; } }
+  * { box-sizing: border-box; }
+  a { color: var(--accent); }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Georgia, "Iowan Old Style", "Times New Roman", serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+  header { max-width: 42rem; margin: 0 auto; padding: 1.25rem 1.25rem 0; display: flex; align-items: center; gap: 0.6rem; font: 600 1rem/1 system-ui, sans-serif; }
+  header img { width: 28px; height: 28px; } header a { color: inherit; text-decoration: none; }
+  nav { margin-left: auto; display: flex; gap: 1rem; font-weight: 400; } nav a { color: var(--muted); }
+  h1 { font-size: 2.3rem; line-height: 1.15; margin: 1.5rem 0 1rem; letter-spacing: -0.01em; }
+  h2 { font: 600 1.05rem/1.3 system-ui, sans-serif; margin: 2.4rem 0 0.6rem; }
+  p, li { margin: 0 0 0.9rem; }
+  .lede { font-size: 1.2rem; color: var(--muted); }
+  .card { border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: 6px; padding: 1rem 1.2rem; margin: 1.5rem 0; font: 15px/1.5 system-ui, sans-serif; }
+  .card b { display: block; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-top: 0.6rem; } .card b:first-child { margin-top: 0; }
+  code, pre { font: 14px/1.5 ui-monospace, Menlo, monospace; } pre { border: 1px solid var(--line); border-radius: 6px; padding: 0.8rem 1rem; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font: 15px/1.45 system-ui, sans-serif; } td, th { border-bottom: 1px solid var(--line); padding: 0.5rem 0.4rem; text-align: left; vertical-align: top; }
+  footer { max-width: 42rem; margin: 0 auto; padding: 0 1.25rem 3rem; color: var(--muted); font: 14px/1.5 system-ui, sans-serif; }
+  .todo { background: #fff3cd; color: #5c4400; padding: 0 0.25rem; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header><img src="/icon.svg" alt=""><a href="/">Adjacent</a><nav><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav></header>
+<main>
+<h1>Connect Adjacent</h1>
+<p class="lede">Adjacent works inside an assistant that supports remote MCP connectors.</p>
+
+<h2>Connector address</h2>
+<pre>https://<span class="todo">[[PRODUCTION HOST]]</span>/mcp</pre>
+<p>Add this address as a custom connector in your assistant's connector settings. You will be shown what Adjacent can do on your behalf, then asked to sign in with Google. Adjacent receives your name and email address from Google and nothing else.</p>
+
+<h2>Things to ask</h2>
+<ul>
+  <li>“Find me other founders working on this.”</li>
+  <li>“Show me my Adjacent card.” / “Update my card: I'm now looking for a designer.”</li>
+  <li>“Find matches, focusing on insurance for newcomers.”</li>
+  <li>“Ask the second one for an introduction. Say I'd like to compare notes on onboarding.”</li>
+  <li>“Do I have any introduction requests?” / “Accept the one from Priya.”</li>
+  <li>“Pause my card.” / “Renew my card.”</li>
+  <li>“Delete my Adjacent account.”</li>
+</ul>
+
+<h2>What the assistant can do</h2>
+<table>
+  <tr><th>Action</th><th>What happens</th></tr>
+  <tr><td>Get my card</td><td>Reads your card and its status.</td></tr>
+  <tr><td>Save my card</td><td>Publishes the three lines you approved. Cards expire after 30 days unless renewed.</td></tr>
+  <tr><td>Pause, resume or renew</td><td>Hides your card from search, or keeps it live.</td></tr>
+  <tr><td>Find matches</td><td>Returns up to five founders whose cards fit yours.</td></tr>
+  <tr><td>Request an introduction</td><td>Emails the other founder your card and note. Up to five requests a week.</td></tr>
+  <tr><td>List introductions</td><td>Shows requests you sent and received.</td></tr>
+  <tr><td>Accept or decline</td><td>Accepting shares your name and email address with the requester.</td></tr>
+  <tr><td>Report a card</td><td>Flags it and hides that person from you.</td></tr>
+  <tr><td>Delete my data</td><td>Removes your account, card and introductions immediately.</td></tr>
+</table>
+
+<h2>Cards</h2>
+<p>A card has three fields of 20 to 280 characters each. Links, email addresses, phone numbers and handles are not allowed: contact details are exchanged only through an accepted introduction. Cards are checked automatically before they go live.</p>
+
+<h2>Email</h2>
+<p>You will get an email when someone requests an introduction, when an introduction is accepted, and a week later to ask whether it was useful. There is an optional weekly summary and an optional alert when a new match appears; each has an unsubscribe link.</p>
+
+<h2>Help</h2>
+<p>Write to <span class="todo">[[CONTACT EMAIL]]</span>.</p>
+</main>
+<footer>Adjacent is operated by <span class="todo">[[OPERATOR NAME]]</span>. Questions: <span class="todo">[[CONTACT EMAIL]]</span>.</footer>
+</body>
+</html>

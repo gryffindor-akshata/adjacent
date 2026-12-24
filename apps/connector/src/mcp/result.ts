@@ -20,11 +20,17 @@ export async function respond<T extends Record<string, unknown>>(
   tool: string,
   body: () => Promise<Outcome<T>>,
 ): Promise<CallToolResult> {
+  const started = Date.now();
+  // One line per call: what ran, how it ended, how long it took. Nothing the user wrote.
+  const log = (outcome: string) =>
+    console.log(JSON.stringify({ level: "info", tool, outcome, ms: Date.now() - started }));
   try {
     const { data, text } = await body();
+    log("ok");
     return { content: [{ type: "text", text }], structuredContent: data };
   } catch (error) {
     if (error instanceof ToolError) {
+      log(error.code);
       return {
         isError: true,
         content: [{ type: "text", text: `${error.code}: ${error.message}` }],
@@ -40,6 +46,7 @@ export async function respond<T extends Record<string, unknown>>(
         },
       };
     }
+    log("failed");
     // No user-written text in logs: only the tool name and the error class.
     console.error(
       JSON.stringify({

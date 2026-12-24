@@ -9,7 +9,9 @@
     "types": "wrangler types --strict-vars=false",
     "deploy:staging": "wrangler deploy --env staging",
     "deploy:production": "wrangler deploy --env production",
-    "eval": "tsx eval/run.ts"
+    "eval": "tsx eval/run.ts",
+    "seed": "tsx scripts/seed.ts",
+    "prelaunch": "node scripts/prelaunch.mjs"
   },
   "dependencies": {
     "@adjacent/db": "workspace:*",

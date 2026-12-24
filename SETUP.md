@@ -7,15 +7,19 @@ treat the first pass as a verification run and note anything that differs.
 Command names are for Wrangler 4. If one has changed, `wrangler <command> --help` shows the
 current form.
 
-## What works after this (milestone 4)
+## What each credential turns on
 
-- Sign-in with Google from Claude, ChatGPT or the MCP Inspector.
-- Saving a card, searching and getting graded matches, once `ANTHROPIC_API_KEY` is set and
-  the `AI` binding is available.
-- Without `ANTHROPIC_API_KEY`: a saved card stays **pending** and search uses the vector
-  fallback. The missing pieces fail closed.
-- Introductions can be requested and answered, but **no email is sent** until milestone 5.
-  Responses work through `list_intros` and `respond_to_intro` in the assistant.
+The Worker starts with only the Google and consent secrets. Each further credential switches
+on one part; without it that part fails closed and says so.
+
+| Missing                       | Effect                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| `ANTHROPIC_API_KEY`           | Saved cards stay **pending** (no review); search falls back to vector order.    |
+| `LINK_SECRET`                 | No email links, no `/admin`. Introductions still work through the assistant.    |
+| `RESEND_API_KEY`              | Email jobs fail and retry, then land in the dead-letter queue. Nothing is sent. |
+| `ACCESS_*` and `ADMIN_EMAILS` | `/admin` returns 404.                                                           |
+
+For a test with friends you want all of them except, at a pinch, the admin page.
 
 ## 1. Prerequisites
 
@@ -66,39 +70,77 @@ npx wrangler kv namespace create OAUTH_KV --env production
 # Database access: one Hyperdrive config per environment.
 npx wrangler hyperdrive create adjacent-staging    --connection-string="postgres://…"
 npx wrangler hyperdrive create adjacent-production --connection-string="postgres://…"
+
+# Background jobs: a queue and its dead-letter queue per environment.
+npx wrangler queues create adjacent-jobs-staging
+npx wrangler queues create adjacent-jobs-staging-dlq
+npx wrangler queues create adjacent-jobs
+npx wrangler queues create adjacent-jobs-dlq
 ```
 
-Put the printed IDs into `apps/connector/wrangler.jsonc`, replacing every `REPLACE_WITH_…`.
+Put the printed KV and Hyperdrive IDs into `apps/connector/wrangler.jsonc`, replacing every
+`REPLACE_WITH_…`. The queue names already match the file.
 
-Set `MCP_RESOURCE` for staging and production in the same file to the exact URL clients will
-connect to, for example `https://adjacent-connector-staging.<account>.workers.dev/mcp` or
-`https://mcp.<your-domain>/mcp`. Every token is bound to this URL, and the hostname is also the
-only custom host the MCP endpoint will answer on. Changing it later signs everyone out.
+In the same file, for staging and production:
 
-## 5. Secrets
+- **`MCP_RESOURCE`**: the exact URL clients will connect to, for example
+  `https://adjacent-connector-staging.<account>.workers.dev/mcp` or
+  `https://mcp.<your-domain>/mcp`. Every token is bound to this URL, its hostname is the only
+  custom host the MCP endpoint answers on, and its origin is the base of every link in every
+  email. Changing it later signs everyone out and breaks links already sent.
+- **`EMAIL_FROM`**: for example `Adjacent <intros@your-domain>`, on the domain you verify with
+  Resend in step 5.
+- **`ratelimits`**: each `namespace_id` is a number you choose, unique within your account.
+  The defaults are fine unless you already use those numbers.
+
+The cron schedules, the `AI` binding and the static pages need no setup.
+
+Whether Queues and the Rate Limiting binding are included in your Workers plan has changed
+over time. If `wrangler deploy` refuses either, the error names the plan it needs.
+
+## 5. Email, links and the admin page
+
+**Resend.** Create an account, add and verify your sending domain (it gives you DNS records
+for SPF and DKIM), and create an API key limited to sending. Until the domain is verified
+Resend only delivers to your own address.
+
+**Admin page (optional for a first test).** In Cloudflare Zero Trust:
+
+1. Add an Access application of type self-hosted for `<your-host>/admin`.
+2. Add a policy allowing only your and your cofounder's email addresses.
+3. Note the application's **AUD tag** and your **team domain**
+   (`<team>.cloudflareaccess.com`).
+
+The Worker checks the Access assertion itself and then checks `ADMIN_EMAILS`, so both lists
+must contain you.
+
+## 6. Secrets
 
 ```sh
-# Repeat with --env staging and --env production.
+# Repeat each with --env staging and --env production.
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
-npx wrangler secret put CONSENT_SECRET      # value: openssl rand -base64 48
-npx wrangler secret put ANTHROPIC_API_KEY   # review, need rewriting, match judging
+npx wrangler secret put CONSENT_SECRET      # openssl rand -base64 48
+npx wrangler secret put ANTHROPIC_API_KEY   # card review, need rewriting, match judging
+npx wrangler secret put LINK_SECRET         # openssl rand -base64 48 (32 characters minimum)
+npx wrangler secret put RESEND_API_KEY
+# Admin page:
+npx wrangler secret put ACCESS_TEAM_DOMAIN  # <team>.cloudflareaccess.com
+npx wrangler secret put ACCESS_AUD          # the Access application's AUD tag
+npx wrangler secret put ADMIN_EMAILS        # comma-separated
 ```
 
-The embedding model runs on Workers AI through the `AI` binding declared in `wrangler.jsonc`;
-it needs no key. `wrangler dev` calls the real Workers AI service for it, which requires being
-logged in.
+Use different `CONSENT_SECRET` and `LINK_SECRET` values in each environment. Rotating
+`LINK_SECRET` invalidates every link already emailed.
 
-For local development create `apps/connector/.dev.vars` (already git-ignored):
+The embedding model runs on Workers AI through the `AI` binding; it needs no key.
+`wrangler dev` calls the real Workers AI service for it, which requires being logged in.
 
-```
-GOOGLE_CLIENT_ID=…
-GOOGLE_CLIENT_SECRET=…
-CONSENT_SECRET=…
-ANTHROPIC_API_KEY=…
-```
+For local development create `apps/connector/.dev.vars` (already git-ignored) with the same
+names, one `NAME=value` per line. Leave `RESEND_API_KEY` out locally unless you want real
+email; `LINK_SECRET` alone is enough to exercise the link pages.
 
-## 6. Run locally
+## 7. Run locally
 
 1. Start a local Postgres with pgvector on port 5432, database `adjacent`, user and password
    `postgres` (this matches `localConnectionString` in `wrangler.jsonc`). For example:
@@ -114,13 +156,13 @@ ANTHROPIC_API_KEY=…
    `http://localhost:8787/mcp`. It should discover the authorization server, register itself,
    show the consent page, send you to Google and come back connected with nine tools.
 
-## 7. Deploy
+## 8. Deploy
 
 ```sh
 pnpm --filter @adjacent/connector deploy:staging
 ```
 
-## 8. Verify on staging
+## 9. Verify on staging
 
 - [ ] `GET /healthz` returns `ok: true` and `environment: "staging"`.
 - [ ] `POST /mcp` without a token returns 401 with a `WWW-Authenticate` header.
@@ -135,8 +177,46 @@ pnpm --filter @adjacent/connector deploy:staging
       non-null embedding columns.
 - [ ] From a second Google account, save a complementary card and search. The first founder
       appears with a reason line. Search again: no new row in `rerank_cache`.
+- [ ] Request an introduction from the second account. The first account gets an email with
+      the card, the note and two links. Opening a link changes nothing; the button on the page
+      does. Both people then get the introduction, each with the other as Reply-To.
+- [ ] Open the accept link again: the page says it was already accepted.
+- [ ] `/`, `/docs`, `/privacy` and `/terms` load. `/admin` shows the Access login, then the
+      page; from an account not in the policy it does not.
+- [ ] In the Cloudflare dashboard, the three cron triggers are listed and the dead-letter
+      queue is empty.
 - [ ] Ask to delete your data. The rows are gone and the connector asks you to sign in again.
 - [ ] Repeat the connection in ChatGPT's developer mode.
+
+## Demo founders
+
+An empty network returns no matches. Before a directory reviewer or the first friends arrive,
+seed six fictional founders (three complementary pairs):
+
+```sh
+DATABASE_URL="postgres://…" \
+EMBED_BASE_URL=https://…/v1 EMBED_API_KEY=… EMBED_MODEL=… \
+ANTHROPIC_API_KEY=… SEED_INBOX=you@your-domain \
+pnpm --filter @adjacent/connector seed
+```
+
+- The embedding endpoint must serve **the same model the Worker uses** (`EMBED_MODEL` in
+  `wrangler.jsonc`); vectors from different models cannot be compared. Workers AI offers an
+  OpenAI-compatible endpoint for its models; check Cloudflare's documentation for its
+  current URL.
+- With `SEED_INBOX`, demo founders' mail goes to `you+adjacent-demo-<name>@your-domain`, so
+  you can accept a reviewer's intro request yourself. Without it, it goes nowhere.
+- `seed -- --remove` deletes them. Run `seed` again every few weeks: demo cards expire like
+  any other.
+
+## Before a public launch
+
+`pnpm --filter @adjacent/connector prelaunch` lists every placeholder left in the public
+pages and `wrangler.jsonc` and fails while any remain. Beyond that:
+
+- Have the privacy policy and terms reviewed. They are drafts written to match the code.
+- Publish the Google OAuth consent screen (out of "Testing").
+- Work through `SUBMISSION.md` for the Claude and ChatGPT directories.
 
 ## Choosing the embedding model
 
@@ -168,4 +248,15 @@ These paths are covered by tests with stand-ins and have not met the real servic
 - **CPU time per request on the free Workers plan** (10 ms). Sign-in verifies an RSA
   signature; tool calls build JSON schemas. Check the Worker's CPU time metric after a few
   requests and move to the paid plan if requests are being cut off.
+- **Resend.** The request shape (including the `reply_to` field name and the idempotency
+  header) follows Resend's documentation as read, and has not been sent to the real API. If
+  the first email fails, the queue's log line shows the status; `src/providers/resend.ts` is
+  thirty lines.
+- **Queues, cron triggers and the Rate Limiting bindings** as deployed. Tests call the
+  handlers directly.
+- **Cloudflare Access.** Tests sign their own assertions.
+- **KV writes on the free plan** (1,000 a day). Each sign-in and token refresh writes several
+  records. Fine for friends; watch it beyond that.
+- **Static pages and the Worker on one hostname.** Tests fetch the pages through the assets
+  binding, not through a deployed route.
 - **The CI workflow.** It has never run, because nothing has been pushed.

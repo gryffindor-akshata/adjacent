@@ -21,6 +21,13 @@
     "EMAIL_FROM": "Adjacent <intros@example.invalid>"
   },
   "ai": { "binding": "AI" },
+  // Landing, docs, privacy and terms pages. A request that matches a file here
+  // is served without running the Worker; everything else reaches the Worker.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash"
+  },
   // Background jobs: email delivery, finishing pending cards, new-match alerts.
   // A job is retried with growing delays, then moved to the dead-letter queue.
   "queues": {
@@ -55,7 +62,6 @@
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/adjacent"
     }
   ],
-  // Still to come: static assets (M7).
   // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID,
   // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, ANTHROPIC_API_KEY, LINK_SECRET,
   // RESEND_API_KEY.

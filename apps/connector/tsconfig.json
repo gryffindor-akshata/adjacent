@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["node", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["src", "test", "eval", "vitest.config.ts", "worker-configuration.d.ts"]
+  "include": ["src", "test", "eval", "scripts", "vitest.config.ts", "worker-configuration.d.ts"]
 }

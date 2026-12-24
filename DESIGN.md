@@ -1,9 +1,9 @@
 # Adjacent: design
 
-Status: milestones 1 to 4 are implemented (scaffold, database, all tools, sign-in, matching
-with model adapters, tests). No real embedding or language model has been called from this
-code: the adapters are tested against stand-ins. Email delivery is not built.
-`adjacent` is a placeholder name.
+Status: all seven milestones are implemented and tested against stand-ins. Nothing has been
+deployed, and no real service (Google, Postgres over Hyperdrive, Workers AI, the Anthropic
+API, Resend, Cloudflare Access, Claude, ChatGPT) has been called from this code. `SETUP.md`
+lists what the first staging run has to prove. `adjacent` is a placeholder name.
 
 This file fixes the things that are expensive to change once users exist: tool contracts, the
 data model, the auth flow and the safety rules. Everything else can be revised cheaply.
@@ -641,8 +641,6 @@ and `ANTHROPIC_API_KEY` to add the rewrite and judge configurations.
 
 ### 7.7 Not built, or known weak
 
-- **Notify on match.** `notify_on_match` is recorded, but the job that scores a newly active
-  card against waiting cards and emails their owners ships with email in milestone 5.
 - **Exposure.** Nothing varies results between searches: no freshness, no diversity within
   the five, no down-weighting of people already shown. The same five come back until a card
   changes.
@@ -695,15 +693,15 @@ call fail closed for `save_card` (card stays `pending`, retried from the queue) 
 
 ### 8.4 Abuse limits
 
-| Limit                                               | Value                | Enforced by                              |
-| --------------------------------------------------- | -------------------- | ---------------------------------------- |
-| Requests per user                                   | 60 per minute        | Rate Limiting binding                    |
-| Requests per IP on `/authorize`, `/oauth/*`, `/i/*` | 30 per minute        | Rate Limiting binding                    |
-| `save_card`                                         | 10 per day           | database                                 |
-| `find_matches`                                      | 30 per day           | database                                 |
-| `request_intro`                                     | 5 per rolling 7 days | database                                 |
-| Pending requests one user can hold                  | 10                   | database (hidden from search above this) |
-| Reports before manual review                        | 3 distinct reporters | database                                 |
+| Limit                                            | Value                | Enforced by                              |
+| ------------------------------------------------ | -------------------- | ---------------------------------------- |
+| Requests per user                                | 60 per minute        | Rate Limiting binding                    |
+| Requests per IP on sign-in, link and admin paths | 30 per minute        | Rate Limiting binding                    |
+| `save_card`                                      | 10 per day           | database                                 |
+| `find_matches`                                   | 30 per day           | database                                 |
+| `request_intro`                                  | 5 per rolling 7 days | database                                 |
+| Pending requests one user can hold               | 10                   | database (hidden from search above this) |
+| Reports before manual review                     | 3 distinct reporters | database                                 |
 
 ### 8.5 Privacy
 
@@ -730,50 +728,93 @@ concurrent attempts are no-ops.
 
 ### 9.2 Email links
 
-Emails to the recipient contain two links: accept and decline.
+Three kinds of link, one scheme (`src/links/tokens.ts`):
 
 ```
-token = base64url(intro_id ‖ action ‖ exp ‖ nonce) ‖ "." ‖ base64url(HMAC-SHA256(secret, payload))
+token = base64url(JSON payload) "." base64url(HMAC-SHA256(LINK_SECRET, payload part))
 ```
 
-- `GET /i/:token` verifies the signature and expiry and renders a confirm page showing the
-  requester's card and note (HTML-escaped). It changes nothing, so link prefetching by mail
-  scanners is harmless.
-- `POST /i/:token` re-verifies, compares the nonce hash with the intro row and applies the
-  transition. The transition is the single-use guard.
-- Tokens expire with the intro (14 days). `INTRO_LINK_SECRET` is a Wrangler secret; rotating
-  it invalidates outstanding links, which then fall back to "open your assistant to respond".
+| Path         | Payload                                        | Lifetime            |
+| ------------ | ---------------------------------------------- | ------------------- |
+| `/i/<token>` | intro ID, `accept` or `decline`, nonce, expiry | the intro's 14 days |
+| `/f/<token>` | intro ID, user ID, yes or no, expiry           | 30 days             |
+| `/u/<token>` | user ID, `digest` or `alerts`, expiry          | one year            |
+
+- The signature is verified with the platform's constant-time check before the payload is
+  parsed. A token names exactly one action for one person.
+- **`GET` never changes anything.** It verifies the token and renders a confirm page (for an
+  intro: the requester's first name, card and note, HTML-escaped). Mail scanners that
+  prefetch links therefore cannot accept an introduction. `POST` to the same path acts.
+- An intro token carries a nonce whose SHA-256 is stored on the intro row, so a token for a
+  deleted and re-created intro does not verify. The state transition (`update … where status
+  = 'pending'`) is the single-use guard: a second POST reports what already happened.
+- Link pages send `Cache-Control: no-store`, `Referrer-Policy: no-referrer` and a
+  `Content-Security-Policy` that allows no scripts and no framing.
+- `LINK_SECRET` must be at least 32 characters. Without it the link routes are not mounted
+  and emails are not sent; responding through the assistant still works. Rotating it
+  invalidates outstanding links.
+- `/u/` accepts the one-click `POST` that mail clients send (RFC 8058); those emails carry
+  `List-Unsubscribe` and `List-Unsubscribe-Post` headers.
 
 ### 9.3 Emails
 
-All sent from the queue with retries. Plain, text-first templates.
+Rendered in `src/email/templates.ts` as plain text plus minimal HTML, every interpolated value
+escaped, header values stripped of line breaks. Sent by the queue consumer through Resend with
+an idempotency key derived from the job, so a retried job cannot send twice.
 
-1. Intro request (to recipient): requester's first name, card, note, accept and decline links.
-2. Introduction (to both, on accept): both full names and addresses, both cards, the note.
-   `Reply-To` is the other person.
-3. New match available (to users with `notify_on_match`), at most daily.
-4. Weekly digest: new matches for your card, pending requests, card expiring soon.
-5. Feedback (to both, 7 days after accept): "Was this introduction useful?" with yes and no
-   links using the same signed-token scheme. This is the success metric.
+1. **Intro request** (to the recipient): requester's first name, card, note, accept and
+   decline links, expiry date.
+2. **Introduction** (to both, on accept): both full names and addresses, both cards, the
+   note. Reply-To is the other person.
+3. **New match** (to people who searched, found nothing and asked to be told): says only that
+   there is a match and to ask the assistant. No card text and no names, because the
+   untrusted-text handling lives in the assistant. At most one a day per person.
+4. **Weekly summary**: pending requests you have not answered and a card about to expire.
+   Nobody gets an empty one. It does not list new matches: computing them for every user
+   weekly costs a judge call each, and (3) already covers the case that matters.
+5. **Feedback** (to both, 7 days after accept): "Was this introduction useful?" with yes and
+   no links. This is the success metric; answers land in `intros.feedback_*`.
 
-Every non-transactional email (3, 4) has a one-click unsubscribe.
+(3) and (4) each have their own unsubscribe. (1), (2) and (5) are part of an introduction the
+person took part in and have none.
 
 ## 10. Background work
 
-Queue `JOBS`, one consumer, message types: `card.finish` (moderate and embed a pending card),
-`card.activated` (notify waiting users), `email.send`. Three retries with backoff, then a
-dead-letter queue that raises a Sentry alert.
+Queue `JOBS` (`src/jobs/handle.ts`), one consumer:
 
-Cron: hourly, expire cards and intros; daily, send feedback emails, purge per the retention
-rules, run the OAuth provider's `purgeExpiredData()`; weekly, send digests.
+| Job              | Does                                                                    |
+| ---------------- | ----------------------------------------------------------------------- |
+| `email`          | renders and sends one email                                             |
+| `card.finish`    | reviews and embeds a card whose providers were down when it was saved   |
+| `card.activated` | grades the new card against waiting cards and enqueues new-match emails |
+
+A failed job is retried with exponential backoff (1 minute doubling to 15), up to 6 retries,
+then moves to the dead-letter queue `adjacent-jobs-dlq`. A permanent email failure (the
+provider rejects the message) is dropped and logged, not retried. Nothing consumes the
+dead-letter queue: check its depth in the Cloudflare dashboard.
+
+Cron (`scheduled` in `src/index.ts`):
+
+| When (UTC)    | Does                                                                 |
+| ------------- | -------------------------------------------------------------------- |
+| hourly        | expire cards and intros past their date                              |
+| 03:15 daily   | send feedback requests, apply retention, purge expired OAuth records |
+| 04:30 Mondays | send weekly summaries                                                |
+
+Retention as coded (`RETENTION` in `src/core/background.ts`): expired cards deleted after 90
+days, impressions after 30, judge verdicts after 60, declined or expired intros after 365.
+The privacy page states these numbers; change them together.
 
 ## 11. Observability
 
-- Structured logs with a request ID, tool name, user ID, outcome and duration.
-- Sentry for exceptions.
-- `events` types: `user.created`, `card.saved`, `card.rejected`, `search.run` (with result
-  count and whether fallback was used), `intro.requested`, `intro.accepted`,
-  `intro.declined`, `intro.expired`, `intro.feedback`, `card.reported`, `user.deleted`.
+- One JSON log line per tool call (tool, outcome or error code, duration) and one per failed
+  job, cron run or request. Never card text, notes, names or addresses.
+- Unhandled exceptions are caught at the top of `fetch`, logged with the path and error
+  message, and answered with a plain 500. **There is no Sentry** (section 13).
+- `events` table for the funnel: `user.created`, `card.saved`, `card.rejected`, `search.run`
+  (result count, whether the fallback was used), `intro.requested`, `intro.accepted`,
+  `intro.declined`, `intro.expired`, `intro.feedback`, `card.reported`, `alerts.sent`,
+  `user.deleted`. `/admin` shows the headline numbers.
 - Health: `GET /healthz`.
 
 ## 12. Testing
@@ -789,32 +830,46 @@ Two Vitest projects, because PGlite does not run inside the Workers runtime:
   tokens: discovery, registration, consent, the Google round trip, token exchange, refresh,
   revocation, and authenticated tool calls under both protocol revisions. The database is
   replaced there, so those tests prove the right user reaches a tool, not what the tool does.
-- Still to come: token signing and state-transition tests for email links (milestone 5).
-  Manual checks against the real services are listed in `SETUP.md`.
-- End to end on staging with two Google accounts, in Claude and in ChatGPT.
+- `node` also covers email rendering, link tokens (tampering, expiry, wrong action), the
+  rule that a GET changes nothing, every state transition reached by link, the cron jobs,
+  retention, pending-card finishing, new-match alerts, admin actions and the demo seeder.
+- `worker` also covers the queue consumer (ack, retry with backoff, permanent failure) and
+  the static site.
+- **Not covered by any automated test:** the Rate Limiting bindings (the test runtime's
+  limiter is not exercised to its threshold), Cloudflare Access with a real assertion, and
+  everything in `SETUP.md` under "Not yet verified anywhere".
+- End to end on staging with two Google accounts, in Claude and in ChatGPT: not yet done.
 - Host and Origin: the handler rejects unknown hosts and browser origins. A custom domain is
   allowed by deriving the hostname from `MCP_RESOURCE`.
 
 ## 13. Changes from the approved plan
 
-| Plan                                    | Now                                                                  | Why                                                                                      |
-| --------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| npm workspaces                          | pnpm workspaces                                                      | npm's resolver crashed on this dependency set.                                           |
-| `vitest-pool-workers`                   | `@cloudflare/vitest-plugin`                                          | The former was renamed and deprecated.                                                   |
-| MCP SDK "v2"                            | pinned to 2.4.0, not latest 2.6.0                                    | `agents` requires that exact version.                                                    |
-| Card "queued for moderation"            | moderated and embedded inline, queue as fallback                     | A user who saves a card searches seconds later; a pending card would fail that search.   |
-| Moderation refusal stored as `rejected` | returned as a `card_rejected` error, nothing stored                  | Inline moderation makes a stored rejection unnecessary; the previous card stays live.    |
-| Declines hidden as `closed`             | requester sees `declined`                                            | Decided in review.                                                                       |
-| One file per tool                       | tools grouped by area in four files                                  | Nine near-identical files added nothing. Logic lives in `src/core`, one module per area. |
-| PGlite for all tests                    | PGlite in a Node test project, protocol tests in the Workers runtime | PGlite does not load inside the Workers runtime.                                         |
-| `citext`, `bytea`, `uuidv7()` in SQL    | plain `text` and application-generated IDs                           | Fewer extensions and no dependency on a Postgres major version.                          |
-| `request_intro` takes a match           | takes a `match_id` tied to an impression                             | Stops intro requests to cards the caller was never shown.                                |
-| Not specified                           | recipient cap of 10 pending requests                                 | Protects popular cards from being flooded.                                               |
-| Not specified                           | one OAuth scope                                                      | See section 6.1.                                                                         |
-| Weighted-sum retrieval and scoring      | separate ranked lists, rank fusion, reserved places, then a judge    | Decided in review of milestone 4; see section 7.                                         |
-| Raw need embedded                       | need rewritten as its counterpart before embedding                   | Makes need-to-offer a same-register comparison.                                          |
-| Moderation in milestone 6               | review call built in milestone 4                                     | It shares one model call with the need rewrite.                                          |
-| `evals/matching` at the repository root | `apps/connector/eval`                                                | It imports the connector's code and test doubles.                                        |
+| Plan                                                     | Now                                                                  | Why                                                                                                                                                                                                                     |
+| -------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| npm workspaces                                           | pnpm workspaces                                                      | npm's resolver crashed on this dependency set.                                                                                                                                                                          |
+| `vitest-pool-workers`                                    | `@cloudflare/vitest-plugin`                                          | The former was renamed and deprecated.                                                                                                                                                                                  |
+| MCP SDK "v2"                                             | pinned to 2.4.0, not latest 2.6.0                                    | `agents` requires that exact version.                                                                                                                                                                                   |
+| Card "queued for moderation"                             | moderated and embedded inline, queue as fallback                     | A user who saves a card searches seconds later; a pending card would fail that search.                                                                                                                                  |
+| Moderation refusal stored as `rejected`                  | returned as a `card_rejected` error, nothing stored                  | Inline moderation makes a stored rejection unnecessary; the previous card stays live.                                                                                                                                   |
+| Declines hidden as `closed`                              | requester sees `declined`                                            | Decided in review.                                                                                                                                                                                                      |
+| One file per tool                                        | tools grouped by area in four files                                  | Nine near-identical files added nothing. Logic lives in `src/core`, one module per area.                                                                                                                                |
+| PGlite for all tests                                     | PGlite in a Node test project, protocol tests in the Workers runtime | PGlite does not load inside the Workers runtime.                                                                                                                                                                        |
+| `citext`, `bytea`, `uuidv7()` in SQL                     | plain `text` and application-generated IDs                           | Fewer extensions and no dependency on a Postgres major version.                                                                                                                                                         |
+| `request_intro` takes a match                            | takes a `match_id` tied to an impression                             | Stops intro requests to cards the caller was never shown.                                                                                                                                                               |
+| Not specified                                            | recipient cap of 10 pending requests                                 | Protects popular cards from being flooded.                                                                                                                                                                              |
+| Not specified                                            | one OAuth scope                                                      | See section 6.1.                                                                                                                                                                                                        |
+| Weighted-sum retrieval and scoring                       | separate ranked lists, rank fusion, reserved places, then a judge    | Decided in review of milestone 4; see section 7.                                                                                                                                                                        |
+| Raw need embedded                                        | need rewritten as its counterpart before embedding                   | Makes need-to-offer a same-register comparison.                                                                                                                                                                         |
+| Moderation in milestone 6                                | review call built in milestone 4                                     | It shares one model call with the need rewrite.                                                                                                                                                                         |
+| `evals/matching` at the repository root                  | `apps/connector/eval`                                                | It imports the connector's code and test doubles.                                                                                                                                                                       |
+| Sentry for errors                                        | **not added**: structured logs and a top-level handler only          | The SDK adds about 3 MB and extra peer dependencies to a Worker that has to fit the free plan's limits, and it could not be verified here. Workers Logs covers the first hundred users. Add it when an error is missed. |
+| Dead-letter queue raises an alert                        | dead-letter queue exists, nothing watches it                         | Follows from the row above.                                                                                                                                                                                             |
+| Weekly digest lists new matches                          | pending requests and an expiring card only                           | A judge call per user per week for little gain; the new-match email covers it.                                                                                                                                          |
+| Card statuses pending, active, paused, expired, rejected | `rejected` is set only by an admin; `flagged` added                  | A card with three distinct reporters is held out of search until a person restores or rejects it. Its owner sees `pending`.                                                                                             |
+| Admin creates intros by hand                             | admin _suggests_ a match; each founder still chooses to ask          | An intro nobody requested would break double opt-in and share nothing useful. A suggestion puts each in the other's results with a written reason and sends the new-match email.                                        |
+| `apps/site` as a separate app                            | `apps/connector/public`, served as the Worker's static assets        | One deploy, one hostname; the directories need the pages on the connector's domain.                                                                                                                                     |
+| Three queue retries                                      | six, with backoff to 15 minutes                                      | Covers a provider outage of about an hour.                                                                                                                                                                              |
+| `INTRO_LINK_SECRET`                                      | `LINK_SECRET`                                                        | It signs feedback and unsubscribe links too.                                                                                                                                                                            |
 
 ## 14. Review decisions and open questions
 
@@ -834,3 +889,41 @@ Still open:
 3. **Founders-only enforcement.** v1 relies on the card content and moderation
    (`not_founder_related`), not verification. Enough for the first hundred hand-recruited
    users?
+
+## 15. Admin
+
+`/admin` (`src/admin`), mounted only when `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and
+`ADMIN_EMAILS` are all set.
+
+- **Who.** Cloudflare Access sits in front. The Worker does not trust that: it verifies the
+  `Cf-Access-Jwt-Assertion` header itself (RS256 against the team's keys, audience, issuer,
+  expiry) and then requires the email to be in `ADMIN_EMAILS`. A route that Access was not
+  applied to therefore fails closed.
+- **Writes** are POST forms carrying a CSRF token (an HMAC of the admin's email and the day).
+- **What it shows.** Headline counts; cards held for review, with restore and reject; live
+  cards with their IDs; a form to suggest two founders to each other.
+- **What it exposes.** Card text and account email addresses, to the admins only. The privacy
+  page says so.
+- A suggested match is stored as the top verdict for the pair in both directions and is
+  retrieved through its own "known good" list, so it surfaces even when the vectors disagree.
+  The admin's reason is held to the same rules as a judge's (section 7.3).
+
+## 16. Site, demo data and launch
+
+- `apps/connector/public`: landing, `/docs`, `/privacy`, `/terms`, icon, `robots.txt`.
+  Static, no scripts, no forms, no third-party requests; `_headers` sets a strict
+  Content-Security-Policy. A request that matches a file is served without running the
+  Worker.
+- The privacy page is written from the code: what is stored, which companies process card
+  text, the retention numbers in section 10. It and the terms are drafts with visible
+  `[[…]]` placeholders for the operator, contact address and jurisdiction-specific clauses.
+  They are not legal advice.
+- `pnpm --filter @adjacent/connector prelaunch` lists every placeholder still in the pages
+  and in `wrangler.jsonc`, and fails while any remain.
+- `pnpm --filter @adjacent/connector seed` adds six clearly fictional demo founders in three
+  complementary pairs, so a reviewer's or first user's search finds someone. Their Google
+  subject starts with `seed:`, which no real account can have; `seed -- --remove` deletes
+  them. With `SEED_INBOX` set, their mail goes to plus-addresses of that inbox, so an intro
+  request to a demo founder can really be accepted; without it, to an undeliverable address.
+  The seeder embeds with whatever endpoint it is given: it must be the Worker's model.
+- `SUBMISSION.md` holds the directory listing materials and the reviewer walkthrough.

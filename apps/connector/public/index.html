@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adjacent: meet the founders working on your problem</title>
+<meta name="description" content="A connector for Claude and ChatGPT that introduces founders who are exploring the same problem.">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root { color-scheme: light dark; --ink: #14213d; --muted: #5b6475; --accent: #12305c; --gold: #b7791f; --line: #d9dde5; --bg: #fbfaf7; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eef1f6; --muted: #a3acbd; --accent: #9db8e8; --gold: #f2b84b; --line: #2c3444; --bg: #10141c; } }
+  * { box-sizing: border-box; }
+  a { color: var(--accent); }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 Georgia, "Iowan Old Style", "Times New Roman", serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+  header { max-width: 42rem; margin: 0 auto; padding: 1.25rem 1.25rem 0; display: flex; align-items: center; gap: 0.6rem; font: 600 1rem/1 system-ui, sans-serif; }
+  header img { width: 28px; height: 28px; } header a { color: inherit; text-decoration: none; }
+  nav { margin-left: auto; display: flex; gap: 1rem; font-weight: 400; } nav a { color: var(--muted); }
+  h1 { font-size: 2.3rem; line-height: 1.15; margin: 1.5rem 0 1rem; letter-spacing: -0.01em; }
+  h2 { font: 600 1.05rem/1.3 system-ui, sans-serif; margin: 2.4rem 0 0.6rem; }
+  p, li { margin: 0 0 0.9rem; }
+  .lede { font-size: 1.2rem; color: var(--muted); }
+  .card { border: 1px solid var(--line); border-left: 4px solid var(--gold); border-radius: 6px; padding: 1rem 1.2rem; margin: 1.5rem 0; font: 15px/1.5 system-ui, sans-serif; }
+  .card b { display: block; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-top: 0.6rem; } .card b:first-child { margin-top: 0; }
+  code, pre { font: 14px/1.5 ui-monospace, Menlo, monospace; } pre { border: 1px solid var(--line); border-radius: 6px; padding: 0.8rem 1rem; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font: 15px/1.45 system-ui, sans-serif; } td, th { border-bottom: 1px solid var(--line); padding: 0.5rem 0.4rem; text-align: left; vertical-align: top; }
+  footer { max-width: 42rem; margin: 0 auto; padding: 0 1.25rem 3rem; color: var(--muted); font: 14px/1.5 system-ui, sans-serif; }
+  .todo { background: #fff3cd; color: #5c4400; padding: 0 0.25rem; border-radius: 3px; }
+</style>
+</head>
+<body>
+<header><img src="/icon.svg" alt=""><a href="/">Adjacent</a><nav><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav></header>
+<main>
+<h1>Someone else is working on your problem this week.</h1>
+<p class="lede">Adjacent is a connector for Claude and ChatGPT. While you think through an idea with your assistant, ask it to find other founders exploring the same thing.</p>
+
+<h2>How it works</h2>
+<ol>
+  <li><strong>Ask your assistant.</strong> “Find me others working on this.”</li>
+  <li><strong>Approve a card.</strong> Your assistant drafts three lines from the conversation. Nothing is shared until you say yes, and only the card is shared.</li>
+  <li><strong>See who is close.</strong> You get up to five founders whose cards fit yours, each with a one-line reason.</li>
+  <li><strong>Ask for an introduction.</strong> They get your card and a short note, and choose whether to accept. Contact details are exchanged only if they do.</li>
+</ol>
+
+<div class="card">
+  <b>Exploring</b>Helping people who are new to the US book their first doctor's appointment
+  <b>Looking for</b>A technical cofounder who has built scheduling or insurance software
+  <b>Offering</b>Eight years in hospital operations and a waiting list of forty families
+</div>
+
+<h2>What it does not do</h2>
+<ul>
+  <li>It never sees your conversation. Your assistant sends the three lines you approved and nothing else.</li>
+  <li>It has no public profiles, no feed and no messaging. Introductions end in an ordinary email.</li>
+  <li>It does not share your name or email address with anyone until you accept an introduction.</li>
+</ul>
+
+<h2>Get started</h2>
+<p>Adjacent is for founders, and is in early testing. Setup takes about a minute: see the <a href="/docs">connection guide</a>.</p>
+</main>
+<footer>Adjacent is operated by <span class="todo">[[OPERATOR NAME]]</span>. Questions: <span class="todo">[[CONTACT EMAIL]]</span>.</footer>
+</body>
+</html>

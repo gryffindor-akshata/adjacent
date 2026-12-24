@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Adjacent">
+  <rect width="128" height="128" rx="28" fill="#12305c"/>
+  <circle cx="48" cy="64" r="26" fill="none" stroke="#fff" stroke-width="8"/>
+  <circle cx="80" cy="64" r="26" fill="none" stroke="#f2b84b" stroke-width="8"/>
+</svg>
