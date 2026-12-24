@@ -62,11 +62,18 @@ export function cardFields(
   return { exploring: row.exploring, looking_for: row.lookingFor, offering: row.offering };
 }
 
-/** The stored status, except that an active card past its expiry date reads as expired. */
+/** What a card's owner is told. `flagged` is internal: the owner sees `pending`. */
+export type VisibleCardStatus = Exclude<CardStatus, "flagged">;
+
+/**
+ * The stored status as the owner should see it: an active card past its expiry
+ * date reads as expired, and a card held for review reads as pending.
+ */
 export function effectiveCardStatus(
   row: Pick<CardRow, "status" | "expiresAt">,
   now: Date,
-): CardStatus {
+): VisibleCardStatus {
+  if (row.status === "flagged") return "pending";
   return row.status === "active" && row.expiresAt <= now ? "expired" : row.status;
 }
 

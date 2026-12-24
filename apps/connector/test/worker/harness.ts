@@ -177,9 +177,17 @@ export function installRuntime(google: FakeGoogle) {
           judge: { grade: unavailable },
           matching: DEFAULT_MATCHING,
           mailer: { send: unavailable },
+          jobs: { enqueue: unavailable },
           now: () => new Date(),
         };
       },
+      systemDeps() {
+        throw new Error("no system dependencies in this runtime");
+      },
+      jobContext() {
+        throw new Error("no job context in this runtime");
+      },
+      linkSecret: null,
     };
   });
 

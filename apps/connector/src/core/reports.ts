@@ -78,10 +78,10 @@ export async function reportCard(
         .from(reports)
         .where(eq(reports.cardId, cardId));
       if ((tally?.n ?? 0) >= LIMITS.reportsBeforeReview) {
-        // `pending` removes the card from search until someone reviews it.
+        // `flagged` removes the card from search until a person reviews it.
         await deps.db
           .update(cards)
-          .set({ status: "pending", updatedAt: now })
+          .set({ status: "flagged", updatedAt: now })
           .where(and(eq(cards.id, cardId), eq(cards.status, "active")));
       }
       await track(deps, userId, "card.reported", { reason: input.reason });

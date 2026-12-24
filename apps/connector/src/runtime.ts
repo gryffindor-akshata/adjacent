@@ -3,17 +3,21 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { createUserStore, type UserStore } from "./core/users";
+import type { JobContext } from "./jobs/handle";
+import { signLink } from "./links/tokens";
 import {
   DEFAULT_MATCHING,
   type Deps,
   type Embedder,
+  type Job,
+  type Jobs,
   type Judge,
-  type Mailer,
   type Reviewer,
   type Sessions,
 } from "./ports";
 import { createAnthropic } from "./providers/anthropic";
 import { workersAiEmbedder } from "./providers/embedders";
+import { type EmailSender, resendSender } from "./providers/resend";
 
 /**
  * Everything the Worker reaches outside itself, gathered in one place so
@@ -25,7 +29,22 @@ export type Runtime = {
   users: UserStore;
   /** Dependencies for one tool call made by `userId`. */
   toolDeps(userId: string): Deps;
+  /** Dependencies for work with no signed-in user: email links, queue jobs, scheduled runs. */
+  systemDeps(): Deps;
+  /** Everything a queue job needs beyond `systemDeps`. */
+  jobContext(): JobContext;
+  /** Signs email links. Null until LINK_SECRET is set, in which case link pages are off. */
+  linkSecret: string | null;
 };
+
+export const PRODUCT_NAME = "Adjacent";
+
+// Outside a fetch dispatched by OAuthProvider there is no env.OAUTH_PROVIDER.
+// The entry point registers a way to build the same helpers from the options.
+let oauthApi: ((env: Env) => OAuthHelpers) | null = null;
+export function registerOAuthApi(factory: (env: Env) => OAuthHelpers): void {
+  oauthApi = factory;
+}
 
 let override: ((env: Env) => Runtime) | null = null;
 
@@ -86,14 +105,25 @@ const modelNotReady: Reviewer & Judge = {
     throw new Error("ANTHROPIC_API_KEY is not set");
   },
 };
-const mailerNotReady: Mailer = {
-  async send(email) {
-    // Email delivery arrives in milestone 5. No content in the log line.
-    console.error(
-      JSON.stringify({ level: "error", message: "mail not configured", kind: email.kind }),
-    );
+const senderNotReady: EmailSender = {
+  async send() {
+    // Thrown, not swallowed: the job is retried and then dead-lettered, which is visible.
+    throw new Error("RESEND_API_KEY is not set");
   },
 };
+
+/** Jobs go to the queue. Without the binding they are logged and lost, which only happens in a misconfigured deploy. */
+function queueJobs(env: Env): Jobs {
+  return {
+    async enqueue(job: Job) {
+      if (env.JOBS) await env.JOBS.send(job);
+      else
+        console.error(
+          JSON.stringify({ level: "error", message: "JOBS queue is not bound", type: job.type }),
+        );
+    },
+  };
+}
 
 function productionRuntime(env: Env): Runtime {
   const now = () => new Date();
@@ -107,23 +137,47 @@ function productionRuntime(env: Env): Runtime {
   const model = env.ANTHROPIC_API_KEY
     ? createAnthropic({ apiKey: env.ANTHROPIC_API_KEY, model: env.LLM_MODEL, fetch: outbound })
     : modelNotReady;
-  return {
-    fetch: outbound,
-    now,
-    users: {
-      upsertFromGoogle: (identity) => createUserStore(getDb(), now).upsertFromGoogle(identity),
-    },
-    toolDeps: () => ({
+  const jobs = queueJobs(env);
+  const deps = (): Deps => {
+    const oauth = env.OAUTH_PROVIDER ?? oauthApi?.(env);
+    if (!oauth) throw new Error("OAuth helpers are not available");
+    return {
       db: getDb(),
-      sessions: oauthSessions(env.OAUTH_PROVIDER),
+      sessions: oauthSessions(oauth),
       embedder: env.AI
         ? workersAiEmbedder(env.AI, env.EMBED_MODEL, schema.EMBED_DIM)
         : embedderNotReady,
       reviewer: model,
       judge: model,
       matching: DEFAULT_MATCHING,
-      mailer: mailerNotReady,
+      // Email is a job like any other: sending happens in the queue consumer, with retries.
+      mailer: { send: (email) => jobs.enqueue({ type: "email", email }) },
+      jobs,
       now,
+    };
+  };
+  return {
+    fetch: outbound,
+    now,
+    users: {
+      upsertFromGoogle: (identity) => createUserStore(getDb(), now).upsertFromGoogle(identity),
+    },
+    toolDeps: deps,
+    systemDeps: deps,
+    jobContext: () => ({
+      deps: deps(),
+      sender: env.RESEND_API_KEY
+        ? resendSender({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM, fetch: outbound })
+        : senderNotReady,
+      render: {
+        baseUrl: new URL(env.MCP_RESOURCE).origin,
+        productName: PRODUCT_NAME,
+        sign: (payload) => {
+          if (!env.LINK_SECRET) throw new Error("LINK_SECRET is not set");
+          return signLink(env.LINK_SECRET, payload);
+        },
+      },
     }),
+    linkSecret: env.LINK_SECRET ?? null,
   };
 }

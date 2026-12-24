@@ -103,8 +103,10 @@ export type Email =
       requesterFirstName: string;
       requesterCard: CardFields;
       note: string;
-      /** Raw nonce for the signed accept/decline links (milestone 5). */
+      /** Raw nonce for the signed accept and decline links. Its hash is on the intro row. */
       linkNonce: string;
+      /** When the request, and so its links, expire. ISO 8601. */
+      expiresAt: string;
     }
   | {
       kind: "introduction";
@@ -112,7 +114,37 @@ export type Email =
       requester: { fullName: string; email: string; card: CardFields };
       recipient: { fullName: string; email: string; card: CardFields };
       note: string;
+    }
+  | { kind: "match_alert"; userId: string; to: string; firstName: string }
+  | {
+      kind: "digest";
+      userId: string;
+      to: string;
+      firstName: string;
+      pendingRequests: number;
+      /** ISO date when the card expires, if within a week. */
+      cardExpiresOn: string | null;
+    }
+  | {
+      kind: "feedback";
+      introId: string;
+      userId: string;
+      to: string;
+      firstName: string;
+      otherFirstName: string;
     };
+
+/** Work done outside the request that caused it. */
+export type Job =
+  | { type: "email"; email: Email }
+  /** Finish a card whose review or embedding failed inline. */
+  | { type: "card.finish"; cardId: string }
+  /** A card went live: tell people waiting for a match like it. */
+  | { type: "card.activated"; cardId: string };
+
+export interface Jobs {
+  enqueue(job: Job): Promise<void>;
+}
 
 /** Hands a message to the delivery queue. Must not throw for delivery failures. */
 export interface Mailer {
@@ -133,5 +165,6 @@ export interface Deps {
   judge: Judge;
   matching: MatchingConfig;
   mailer: Mailer;
+  jobs: Jobs;
   now(): Date;
 }

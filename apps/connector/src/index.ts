@@ -1,9 +1,17 @@
 import { env as workerEnv } from "cloudflare:workers";
-import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import {
+  getOAuthApi,
+  OAuthProvider,
+  type OAuthProviderOptions,
+} from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler, getMcpAuthContext } from "agents/mcp/server";
 import { handleAuth } from "./auth/handler";
+import { expireStale, purge, sendDigests, sendFeedbackRequests } from "./core/background";
+import { handleJob, retryDelay } from "./jobs/handle";
+import { handleLinks } from "./links/pages";
 import { createServer, SERVER_NAME, SERVER_VERSION } from "./mcp/server";
-import { getRuntime } from "./runtime";
+import type { Job } from "./ports";
+import { getRuntime, registerOAuthApi } from "./runtime";
 
 const MCP_ROUTE = "/mcp";
 const SCOPE = "adjacent";
@@ -48,8 +56,17 @@ const mcp: ExportedHandler<Env> = {
 /** Everything that is not the MCP endpoint or an endpoint the OAuth library owns. */
 const site: ExportedHandler<Env> = {
   async fetch(request, env) {
-    const auth = await handleAuth(request, env, getRuntime(env));
+    const runtime = getRuntime(env);
+    const auth = await handleAuth(request, env, runtime);
     if (auth) return auth;
+
+    if (runtime.linkSecret) {
+      const linked = await handleLinks(request, {
+        deps: runtime.systemDeps(),
+        secret: runtime.linkSecret,
+      });
+      if (linked) return linked;
+    }
 
     const { pathname } = new URL(request.url);
     if (pathname === "/healthz" && request.method === "GET") {
@@ -64,7 +81,7 @@ const site: ExportedHandler<Env> = {
   },
 };
 
-export default new OAuthProvider<Env>({
+const oauthOptions: OAuthProviderOptions<Env> = {
   apiRoute: MCP_ROUTE,
   apiHandler: mcp as Required<Pick<ExportedHandler<Env>, "fetch">>,
   defaultHandler: site as Required<Pick<ExportedHandler<Env>, "fetch">>,
@@ -88,4 +105,59 @@ export default new OAuthProvider<Env>({
   refreshTokenTTL: 30 * 24 * 60 * 60,
   // Sliding expiry: someone who keeps using the connector stays connected.
   refreshTokenIdleTTL: 30 * 24 * 60 * 60,
-});
+};
+
+const provider = new OAuthProvider<Env>(oauthOptions);
+registerOAuthApi((env) => getOAuthApi(oauthOptions, env));
+
+/** Cron expressions from wrangler.jsonc. Times are UTC. */
+export const CRON = { hourly: "0 * * * *", daily: "15 3 * * *", weekly: "30 4 * * 1" } as const;
+
+export default {
+  fetch: (request, env, ctx) => provider.fetch(request, env, ctx),
+
+  /** Background jobs: email delivery, finishing pending cards, new-match alerts. */
+  async queue(batch, env) {
+    const context = getRuntime(env).jobContext();
+    for (const message of batch.messages) {
+      try {
+        await handleJob(message.body, context);
+        message.ack();
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            level: "error",
+            message: "job failed",
+            type: message.body.type,
+            attempt: message.attempts,
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        // After max_retries the queue moves the message to the dead-letter queue.
+        message.retry({ delaySeconds: retryDelay(message.attempts) });
+      }
+    }
+  },
+
+  async scheduled(controller, env) {
+    const deps = getRuntime(env).systemDeps();
+    switch (controller.cron) {
+      case CRON.hourly:
+        await expireStale(deps);
+        break;
+      case CRON.daily:
+        await sendFeedbackRequests(deps);
+        await purge(deps);
+        // Expired OAuth codes, tokens and consent records.
+        await provider.purgeExpiredData(env);
+        break;
+      case CRON.weekly:
+        await sendDigests(deps);
+        break;
+      default:
+        console.error(
+          JSON.stringify({ level: "error", message: "unknown cron", cron: controller.cron }),
+        );
+    }
+  },
+} satisfies ExportedHandler<Env, Job>;

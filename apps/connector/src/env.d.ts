@@ -7,6 +7,10 @@ interface SecretsAndInjected {
   CONSENT_SECRET: string;
   /** Review, need rewriting and match judging. Without it those fail closed. */
   ANTHROPIC_API_KEY?: string;
+  /** Signs links in emails. 32+ random characters. Without it no email can be rendered. */
+  LINK_SECRET?: string;
+  /** Email delivery. Without it email jobs fail and dead-letter. */
+  RESEND_API_KEY?: string;
   /** Injected by OAuthProvider into the default handler's env. */
   OAUTH_PROVIDER: import("@cloudflare/workers-oauth-provider").OAuthHelpers;
 }

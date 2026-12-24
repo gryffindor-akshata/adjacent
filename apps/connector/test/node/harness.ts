@@ -16,6 +16,7 @@ import {
   type Email,
   type Embedder,
   type Grade,
+  type Job,
   type Judge,
   type Judgement,
   type MatchingConfig,
@@ -147,6 +148,7 @@ export async function createWorld() {
   let now = new Date("2027-01-10T12:00:00Z");
   const outbox: Email[] = [];
   const revoked: string[] = [];
+  const queue: Job[] = [];
   const embedder = new HashingEmbedder();
   const reviewer = new ScriptedReviewer();
   const judge = new OverlapJudge();
@@ -170,6 +172,11 @@ export async function createWorld() {
         outbox.push(email);
       },
     },
+    jobs: {
+      async enqueue(job) {
+        queue.push(job);
+      },
+    },
     now: () => new Date(now),
   };
 
@@ -178,6 +185,8 @@ export async function createWorld() {
     deps,
     outbox,
     revoked,
+    /** Jobs enqueued through `deps.jobs` (not emails sent through `deps.mailer`). */
+    queue,
     embedder,
     reviewer,
     judge,
@@ -192,6 +201,7 @@ export async function createWorld() {
       );
       outbox.length = 0;
       revoked.length = 0;
+      queue.length = 0;
       embedder.failing = false;
       embedder.seen.length = 0;
       reviewer.failing = false;

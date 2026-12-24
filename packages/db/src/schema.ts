@@ -30,6 +30,9 @@ export const cardStatus = pgEnum("card_status", [
   "paused",
   "expired",
   "rejected",
+  // Pulled from search after repeated reports, waiting for a person to look.
+  // Unlike `pending`, no background job will reactivate it.
+  "flagged",
 ]);
 export const introStatus = pgEnum("intro_status", ["pending", "accepted", "declined", "expired"]);
 
@@ -50,6 +53,12 @@ export const users = pgTable("users", {
   firstName: text("first_name").notNull(),
   fullName: text("full_name").notNull(),
   createdAt: ts("created_at").notNull().defaultNow(),
+  // Opt-outs for the two non-transactional emails. Intro requests and
+  // introductions are transactional and always sent.
+  digestOptOut: boolean("digest_opt_out").notNull().default(false),
+  alertsOptOut: boolean("alerts_opt_out").notNull().default(false),
+  lastDigestAt: ts("last_digest_at"),
+  lastAlertAt: ts("last_alert_at"),
 });
 
 // One card per user. Replacing it bumps version; history is not kept.
@@ -132,7 +141,11 @@ export const intros = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
     respondedAt: ts("responded_at"),
     expiresAt: ts("expires_at").notNull(),
+    // "Was this introduction useful?" The recipient's answer is the product's
+    // success metric; the requester's is collected alongside it.
     feedbackUseful: boolean("feedback_useful"),
+    feedbackRequesterUseful: boolean("feedback_requester_useful"),
+    feedbackSentAt: ts("feedback_sent_at"),
   },
   (t) => [
     check("intros_note_len", sql`char_length(${t.note}) between 20 and 500`),

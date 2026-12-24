@@ -16,9 +16,28 @@
     // packages/db/src/schema.ts. Provisional until the evaluation picks one.
     "EMBED_MODEL": "@cf/baai/bge-m3",
     // Model for card review, need rewriting and match judging.
-    "LLM_MODEL": "claude-haiku-5-5"
+    "LLM_MODEL": "claude-haiku-5-5",
+    // Must be an address on a domain verified with the email provider.
+    "EMAIL_FROM": "Adjacent <intros@example.invalid>"
   },
   "ai": { "binding": "AI" },
+  // Background jobs: email delivery, finishing pending cards, new-match alerts.
+  // A job is retried with growing delays, then moved to the dead-letter queue.
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "adjacent-jobs-dev" }],
+    "consumers": [
+      {
+        "queue": "adjacent-jobs-dev",
+        "max_batch_size": 10,
+        "max_batch_timeout": 5,
+        "max_retries": 6,
+        "dead_letter_queue": "adjacent-jobs-dev-dlq"
+      }
+    ]
+  },
+  // UTC. Hourly: expire cards and requests. Daily: feedback emails and
+  // retention. Weekly (Monday): digest. Must match CRON in src/index.ts.
+  "triggers": { "crons": ["0 * * * *", "15 3 * * *", "30 4 * * 1"] },
   // OAuth clients, grants and tokens (hashed). Replace the IDs below with the
   // ones `wrangler kv namespace create` prints; see SETUP.md.
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_DEV_KV_ID" }],
@@ -30,9 +49,10 @@
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/adjacent"
     }
   ],
-  // Still to come: queues (M5), rate limits (M6), static assets (M7).
+  // Still to come: rate limits (M6), static assets (M7).
   // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID,
-  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, ANTHROPIC_API_KEY.
+  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, ANTHROPIC_API_KEY, LINK_SECRET,
+  // RESEND_API_KEY.
   "env": {
     "staging": {
       "name": "adjacent-connector-staging",
@@ -40,9 +60,23 @@
         "MCP_RESOURCE": "https://staging.example.invalid/mcp",
         "ENVIRONMENT": "staging",
         "EMBED_MODEL": "@cf/baai/bge-m3",
-        "LLM_MODEL": "claude-haiku-5-5"
+        "LLM_MODEL": "claude-haiku-5-5",
+        "EMAIL_FROM": "Adjacent <intros@example.invalid>"
       },
       "ai": { "binding": "AI" },
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "adjacent-jobs-staging" }],
+        "consumers": [
+          {
+            "queue": "adjacent-jobs-staging",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 6,
+            "dead_letter_queue": "adjacent-jobs-staging-dlq"
+          }
+        ]
+      },
+      "triggers": { "crons": ["0 * * * *", "15 3 * * *", "30 4 * * 1"] },
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_STAGING_KV_ID" }],
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_STAGING_HYPERDRIVE_ID" }]
     },
@@ -52,9 +86,23 @@
         "MCP_RESOURCE": "https://example.invalid/mcp",
         "ENVIRONMENT": "production",
         "EMBED_MODEL": "@cf/baai/bge-m3",
-        "LLM_MODEL": "claude-haiku-5-5"
+        "LLM_MODEL": "claude-haiku-5-5",
+        "EMAIL_FROM": "Adjacent <intros@example.invalid>"
       },
       "ai": { "binding": "AI" },
+      "queues": {
+        "producers": [{ "binding": "JOBS", "queue": "adjacent-jobs" }],
+        "consumers": [
+          {
+            "queue": "adjacent-jobs",
+            "max_batch_size": 10,
+            "max_batch_timeout": 5,
+            "max_retries": 6,
+            "dead_letter_queue": "adjacent-jobs-dlq"
+          }
+        ]
+      },
+      "triggers": { "crons": ["0 * * * *", "15 3 * * *", "30 4 * * 1"] },
       "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_PRODUCTION_KV_ID" }],
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_PRODUCTION_HYPERDRIVE_ID" }]
     }

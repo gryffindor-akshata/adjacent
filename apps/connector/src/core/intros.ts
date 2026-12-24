@@ -18,7 +18,10 @@ import {
 
 type IntroRow = typeof intros.$inferSelect;
 
-function effectiveIntroStatus(row: Pick<IntroRow, "status" | "expiresAt">, now: Date): IntroStatus {
+export function effectiveIntroStatus(
+  row: Pick<IntroRow, "status" | "expiresAt">,
+  now: Date,
+): IntroStatus {
   return row.status === "pending" && row.expiresAt <= now ? "expired" : row.status;
 }
 
@@ -229,6 +232,7 @@ export async function requestIntro(
     requesterCard,
     note: note.value,
     linkNonce,
+    expiresAt: addDays(now, LIMITS.introTtlDays).toISOString(),
   });
   await track(deps, userId, "intro.requested");
   return {

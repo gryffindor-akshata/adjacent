@@ -14,9 +14,14 @@ import {
   LIMITS,
   loadCard,
   track,
+  type VisibleCardStatus,
 } from "./shared";
 
-export type CardView = CardFields & { status: CardStatus; version: number; expires_at: string };
+export type CardView = CardFields & {
+  status: VisibleCardStatus;
+  version: number;
+  expires_at: string;
+};
 
 function view(row: CardRow, now: Date): CardView {
   return {
@@ -59,7 +64,7 @@ function usableCounterpart(raw: string | null): string | null {
   return [...text].slice(0, 400).join("");
 }
 
-export type SaveCardResult = { status: CardStatus; version: number; expires_at: string };
+export type SaveCardResult = { status: VisibleCardStatus; version: number; expires_at: string };
 
 export async function saveCard(
   deps: Deps,
@@ -114,6 +119,7 @@ export async function saveCard(
   }
 
   const now = deps.now();
+  const held = (await loadCard(deps, userId))?.status === "flagged";
   const values = {
     exploring: clean.exploring,
     lookingFor: clean.looking_for,
@@ -123,7 +129,8 @@ export async function saveCard(
     embLookingFor: embeddings?.[1] ?? null,
     embOffering: embeddings?.[2] ?? null,
     embedModel: embeddings ? deps.embedder.model : null,
-    status: ready ? ("active" as const) : ("pending" as const),
+    // A card held for review stays held: editing it must not put it back in search.
+    status: held ? ("flagged" as const) : ready ? ("active" as const) : ("pending" as const),
     rejectedReason: null,
     expiresAt: addDays(now, LIMITS.cardTtlDays),
     updatedAt: now,
@@ -140,7 +147,13 @@ export async function saveCard(
   if (!row) throw new Error("card upsert returned no row");
 
   await track(deps, userId, "card.saved", { version: row.version, status: row.status });
-  return { status: row.status, version: row.version, expires_at: row.expiresAt.toISOString() };
+  if (row.status === "pending") await deps.jobs.enqueue({ type: "card.finish", cardId: row.id });
+  if (row.status === "active") await deps.jobs.enqueue({ type: "card.activated", cardId: row.id });
+  return {
+    status: effectiveCardStatus(row, now),
+    version: row.version,
+    expires_at: row.expiresAt.toISOString(),
+  };
 }
 
 export type CardStatusAction = "pause" | "resume" | "renew";
@@ -149,7 +162,7 @@ export async function setCardStatus(
   deps: Deps,
   userId: string,
   action: CardStatusAction,
-): Promise<{ status: CardStatus; expires_at: string }> {
+): Promise<{ status: VisibleCardStatus; expires_at: string }> {
   const row = await loadCard(deps, userId);
   if (!row)
     throw new ToolError("no_card", "You do not have a card yet. Draft one and call save_card.");
@@ -170,6 +183,12 @@ export async function setCardStatus(
   }
 
   let status: CardStatus = row.status;
+  if (row.status === "flagged") {
+    throw new ToolError(
+      "card_pending",
+      "Your card is being reviewed and cannot be changed right now.",
+    );
+  }
   let expiresAt = row.expiresAt;
   if (action === "pause") {
     // Pausing an expired card is a no-op: it is already out of search.

@@ -128,6 +128,7 @@ async function buildWorld(variant: Variant) {
     judge,
     matching: { ...DEFAULT_MATCHING, ...variant.matching },
     mailer: { send: unavailable },
+    jobs: { async enqueue() {} },
     now: () => new Date("2027-01-10T12:00:00Z"),
   };
 
