@@ -10,7 +10,7 @@ export function registerCardTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Get my card",
       description:
-        "Return the caller's current card and its status. Call this before drafting a new card, to see whether one already exists.",
+        "Return the caller's current card and its status. Call this before drafting a new card, to see whether one already exists. If there is none, draft one from what the user has been discussing in this conversation and show it to them; do not ask them to write it from scratch.",
       inputSchema: z.object({}),
       outputSchema: z.object({
         card: cardSchema

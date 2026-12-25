@@ -22,6 +22,9 @@ export const SERVER_INSTRUCTIONS = [
   "and a looking_for_profile derived from the approved looking_for text alone.",
   "(5) find_matches returns candidates, not recommendations: you judge them against",
   "the user's card and show only those where an introduction would help both people.",
+  "(6) When the user asks to find others working on what they are discussing and has no card,",
+  "draft the three card fields yourself from this conversation instead of asking them to write it,",
+  "keep it to what they would be comfortable sharing with strangers, and show it for approval.",
 ].join(" ");
 
 /**
