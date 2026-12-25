@@ -7,6 +7,21 @@ treat the first pass as a verification run and note anything that differs.
 Command names are for Wrangler 4. If one has changed, `wrangler <command> --help` shows the
 current form.
 
+## Shortcut for staging
+
+After `pnpm install` and `npx wrangler login`, one script does sections 4, 6 and 8 below for
+the staging environment: it creates the Cloudflare resources, applies the migrations, writes
+the IDs into `wrangler.jsonc`, sets the secrets and deploys.
+
+```sh
+./scripts/setup-staging.sh
+```
+
+It asks for your `workers.dev` subdomain, the staging database connection string, and the
+Google client ID and secret, each typed into a prompt. It can be run again; finished steps
+are skipped. It has been exercised only against a stand-in for `wrangler`, so if it stops,
+the sections below are the same steps by hand.
+
 ## What each credential turns on
 
 The Worker starts with only the Google and consent secrets. Each further credential switches
