@@ -8,7 +8,8 @@ import type { Deps } from "../src/ports";
 /** Google subject prefix that marks an account as demo data. Real subjects are numeric. */
 export const SEED_PREFIX = "seed:";
 
-export type SeedFounder = { key: string; firstName: string; card: CardFields };
+/** `profile` is the need rewritten as the person who would answer it, as an assistant would send it. */
+export type SeedFounder = { key: string; firstName: string; card: CardFields; profile: string };
 
 /**
  * Demo founders, so that a reviewer or first user who publishes a card about
@@ -24,6 +25,8 @@ export const SEED_FOUNDERS: SeedFounder[] = [
       looking_for: "A technical cofounder who has built scheduling or insurance software",
       offering: "Eight years in hospital operations and a waiting list of forty families",
     },
+    profile:
+      "Engineer who has built scheduling or insurance software and wants to cofound a company",
   },
   {
     key: "health-tech",
@@ -35,6 +38,8 @@ export const SEED_FOUNDERS: SeedFounder[] = [
       offering:
         "Backend engineering and applied machine learning, six years at a health insurance company",
     },
+    profile:
+      "Operator with experience in patient onboarding and hospital operations who wants to cofound",
   },
   {
     key: "devtools-tech",
@@ -45,6 +50,7 @@ export const SEED_FOUNDERS: SeedFounder[] = [
       looking_for: "Developer relations leads at API companies willing to try an early version",
       offering: "A working evaluation harness and experience running sandboxed infrastructure",
     },
+    profile: "Developer relations lead at an API company who is willing to try early tools",
   },
   {
     key: "devtools-domain",
@@ -55,6 +61,7 @@ export const SEED_FOUNDERS: SeedFounder[] = [
       looking_for: "An engineer who has built evaluation or sandboxing infrastructure",
       offering: "Ten years in developer relations and introductions to platform teams",
     },
+    profile: "Engineer who has built evaluation harnesses and sandboxing infrastructure",
   },
   {
     key: "climate-domain",
@@ -64,6 +71,7 @@ export const SEED_FOUNDERS: SeedFounder[] = [
       looking_for: "A full stack developer interested in building energy modelling tools",
       offering: "A career in residential energy audits and relationships with regional installers",
     },
+    profile: "Full stack developer interested in building energy modelling tools",
   },
   {
     key: "climate-tech",
@@ -73,6 +81,7 @@ export const SEED_FOUNDERS: SeedFounder[] = [
       looking_for: "Someone who knows residential energy audits and how installers win work",
       offering: "Building simulation experience and full stack web development",
     },
+    profile: "Residential energy auditor who knows how installers win work",
   },
 ];
 
@@ -94,11 +103,10 @@ export function seedAddress(inbox: string | undefined, founder: SeedFounder): st
 /**
  * Creates or refreshes the demo founders. Cards are embedded with the given
  * embedder, which MUST be the model the deployed Worker uses: vectors from
- * different models cannot be compared. Demo cards are ours, so they are not
- * moderated; the need rewrite is used when a reviewer is available.
+ * different models cannot be compared.
  */
 export async function seedDemo(
-  deps: Pick<Deps, "db" | "embedder" | "reviewer" | "now">,
+  deps: Pick<Deps, "db" | "embedder" | "now">,
   options: { inbox?: string | undefined; founders?: SeedFounder[] } = {},
 ): Promise<{ created: number; updated: number }> {
   const now = deps.now();
@@ -120,15 +128,10 @@ export async function seedDemo(
         .insert(users)
         .values({ id: userId, googleSub: sub, createdAt: now, ...profile });
 
-    let counterpart: string | null = null;
-    try {
-      counterpart = (await deps.reviewer.reviewCard(founder.card)).counterpart;
-    } catch {
-      // No reviewer configured: embed the raw need, as the Worker itself would.
-    }
+    const counterpart = founder.profile;
     const [exploring, need, offering] = await deps.embedder.embed([
       founder.card.exploring,
-      counterpart ?? founder.card.looking_for,
+      counterpart,
       founder.card.offering,
     ]);
     const values = {

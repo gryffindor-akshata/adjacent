@@ -5,8 +5,9 @@ interface SecretsAndInjected {
   GOOGLE_CLIENT_SECRET: string;
   /** 32+ random characters. Signs the "consent remembered" cookie. */
   CONSENT_SECRET: string;
-  /** Review, need rewriting and match judging. Without it those fail closed. */
-  ANTHROPIC_API_KEY?: string;
+  /** Optional overrides for the matching floors (see MatchingConfig). Plain vars, not secrets. */
+  MATCH_CANDIDATE_FLOOR?: string;
+  MATCH_STRONG_FLOOR?: string;
   /** Signs links in emails. 32+ random characters. Without it no email can be rendered. */
   LINK_SECRET?: string;
   /** Email delivery. Without it email jobs fail and dead-letter. */

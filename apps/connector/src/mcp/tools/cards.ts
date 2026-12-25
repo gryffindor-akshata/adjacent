@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { getMyCard, saveCard, setCardStatus } from "../../core/cards";
 import { respond, type ToolContext } from "../result";
-import { cardSchema, cardStatusSchema, READ_ONLY, WRITE } from "../schemas";
+import { cardSchema, cardStatusSchema, READ_ONLY, saveCardSchema, WRITE } from "../schemas";
 
 export function registerCardTools(server: McpServer, ctx: ToolContext): void {
   server.registerTool(
@@ -34,8 +34,8 @@ export function registerCardTools(server: McpServer, ctx: ToolContext): void {
     {
       title: "Save my card",
       description:
-        "Create or replace the caller's card. The card is the only information shared with other users. Before calling, show the user the exact three fields and get an explicit yes. Do not include names, contact details or links. Write each field from the user's point of view in plain language.",
-      inputSchema: cardSchema,
+        "Create or replace the caller's card. The three card fields are the only information shared with other users. Before calling, show the user the exact three fields and the looking_for_profile line, and get an explicit yes. Do not include names, contact details or links. Write each field from the user's point of view in plain language.",
+      inputSchema: saveCardSchema,
       outputSchema: z.object({
         status: cardStatusSchema,
         version: z.number().int(),

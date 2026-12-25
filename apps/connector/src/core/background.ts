@@ -1,5 +1,6 @@
 import { cards, impressions, intros, rerankCache, users } from "@adjacent/db";
 import { and, asc, eq, gt, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { isStrong } from "../matching/score";
 import type { Deps } from "../ports";
 import { addDays, cardFields, track } from "./shared";
 
@@ -8,7 +9,7 @@ export const RETENTION = {
   expiredCardDays: 90,
   impressionDays: 30,
   closedIntroDays: 365,
-  judgeCacheDays: 60,
+  suggestionDays: 60,
 } as const;
 const FEEDBACK_AFTER_DAYS = 7;
 const DIGEST_EVERY_DAYS = 6;
@@ -52,7 +53,7 @@ export async function purge(deps: Deps): Promise<void> {
     .where(lt(impressions.shownAt, addDays(now, -RETENTION.impressionDays)));
   await deps.db
     .delete(rerankCache)
-    .where(lt(rerankCache.createdAt, addDays(now, -RETENTION.judgeCacheDays)));
+    .where(lt(rerankCache.createdAt, addDays(now, -RETENTION.suggestionDays)));
   // Declined and expired intros hold another person's note and card snapshot.
   // They are needed for the 90-day re-request window and not much longer.
   await deps.db
@@ -176,31 +177,18 @@ export async function sendDigests(deps: Deps): Promise<number> {
 }
 
 /**
- * Finishes a card whose review or embedding failed when it was saved. Throws
- * if a provider is still down, so the queue retries with backoff.
+ * Finishes a card whose embedding failed when it was saved. Throws if the
+ * embedding service is still down, so the queue retries with backoff.
  */
-export async function finishPendingCard(
-  deps: Deps,
-  cardId: string,
-): Promise<"active" | "rejected" | "skipped"> {
+export async function finishPendingCard(deps: Deps, cardId: string): Promise<"active" | "skipped"> {
   const [card] = await deps.db.select().from(cards).where(eq(cards.id, cardId)).limit(1);
   // Only `pending`. A `flagged` card is waiting for a person, not for a provider.
   if (card?.status !== "pending") return "skipped";
   const fields = cardFields(card);
 
-  const review = await deps.reviewer.reviewCard(fields);
-  if (!review.verdict.allow) {
-    await deps.db
-      .update(cards)
-      .set({ status: "rejected", rejectedReason: review.verdict.reason, updatedAt: deps.now() })
-      .where(and(eq(cards.id, card.id), eq(cards.version, card.version)));
-    await track(deps, card.userId, "card.rejected", { reason: review.verdict.reason });
-    return "rejected";
-  }
-  const counterpart = review.counterpart?.trim().slice(0, 400) || null;
   const [exploring, need, offering] = await deps.embedder.embed([
     fields.exploring,
-    counterpart ?? fields.looking_for,
+    card.counterpart ?? fields.looking_for,
     fields.offering,
   ]);
   // Guarded by version: if the owner saved again meanwhile, that save wins.
@@ -208,7 +196,6 @@ export async function finishPendingCard(
     .update(cards)
     .set({
       status: "active",
-      counterpart,
       embExploring: exploring ?? null,
       embLookingFor: need ?? null,
       embOffering: offering ?? null,
@@ -226,9 +213,10 @@ export async function finishPendingCard(
  * A card just went live. Find people who searched, found nothing and asked to
  * be told, and email the ones this card is a good match for.
  *
- * The waiting cards nearest by topic are graded against the new card in one
- * judge call. The email says only "you have a new match": no card text and no
- * names leave the assistant, where the untrusted-text handling lives.
+ * "Good match" here is arithmetic, not judgement: the same weighted similarity
+ * that search uses, held to the strong-match floor. Nobody reads the cards, so
+ * the bar is high and the email promises little: "you have a new match", with
+ * no card text and no names. The assistant shows and judges it when asked.
  */
 export async function notifyWaiting(deps: Deps, cardId: string): Promise<number> {
   const now = deps.now();
@@ -253,14 +241,21 @@ export async function notifyWaiting(deps: Deps, cardId: string): Promise<number>
     .limit(ALERT_CANDIDATES);
   if (waiting.length === 0) return 0;
 
-  // Graded from the new card's side. The rubric is about whether both people
-  // benefit, so the grade serves either direction; the reason is discarded.
-  const judgements = await deps.judge.grade(
-    cardFields(fresh),
-    waiting.map(({ card }) => ({ cardId: card.id, card: cardFields(card) })),
-  );
+  // The test is symmetric in the pair: topic, plus each side's need against
+  // the other's offer.
   const good = new Set(
-    judgements.filter((j) => j.grade >= deps.matching.minGrade).map((j) => j.cardId),
+    waiting
+      .filter(({ card }) =>
+        isStrong(
+          {
+            topic: cosine(card.embExploring, fresh.embExploring),
+            callerNeeds: cosine(card.embLookingFor, fresh.embOffering),
+            candidateNeeds: cosine(fresh.embLookingFor, card.embOffering),
+          },
+          deps.matching.strongFloor,
+        ),
+      )
+      .map(({ card }) => card.id),
   );
 
   let sent = 0;
@@ -286,4 +281,19 @@ export async function notifyWaiting(deps: Deps, cardId: string): Promise<number>
   }
   await track(deps, null, "alerts.sent", { count: sent, considered: waiting.length });
   return sent;
+}
+
+function cosine(a: number[] | null, b: number[] | null): number {
+  if (!a || !b || a.length !== b.length) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
+  }
+  return na === 0 || nb === 0 ? 0 : dot / Math.sqrt(na * nb);
 }

@@ -14,12 +14,15 @@ on one part; without it that part fails closed and says so.
 
 | Missing                       | Effect                                                                          |
 | ----------------------------- | ------------------------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`           | Saved cards stay **pending** (no review); search falls back to vector order.    |
 | `LINK_SECRET`                 | No email links, no `/admin`. Introductions still work through the assistant.    |
 | `RESEND_API_KEY`              | Email jobs fail and retry, then land in the dead-letter queue. Nothing is sent. |
 | `ACCESS_*` and `ADMIN_EMAILS` | `/admin` returns 404.                                                           |
 
-For a test with friends you want all of them except, at a pinch, the admin page.
+For a test with friends you want all of them. The admin page matters more than it looks:
+nothing on the server reviews cards, so that page is where you see what people published.
+
+There is no model API key. The only model this server calls is the embedding model on
+Workers AI, through a binding; matching is judged by each user's own assistant.
 
 ## 1. Prerequisites
 
@@ -121,7 +124,6 @@ must contain you.
 npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 npx wrangler secret put CONSENT_SECRET      # openssl rand -base64 48
-npx wrangler secret put ANTHROPIC_API_KEY   # card review, need rewriting, match judging
 npx wrangler secret put LINK_SECRET         # openssl rand -base64 48 (32 characters minimum)
 npx wrangler secret put RESEND_API_KEY
 # Admin page:
@@ -173,10 +175,12 @@ pnpm --filter @adjacent/connector deploy:staging
       ([Claude's instructions](https://claude.com/docs/connectors/custom/remote-mcp)). The
       consent page names Claude and shows `claude.ai` as the destination.
 - [ ] In a chat, ask for your card. `get_my_card` returns "no card yet".
-- [ ] Save a card. It reports `active`, and the `cards` row has a `counterpart` and three
-      non-null embedding columns.
+- [ ] Save a card. The assistant shows you four lines (the card and a "looking for
+      profile") before saving. It reports `active`, and the `cards` row has a `counterpart`
+      and three non-null embedding columns.
 - [ ] From a second Google account, save a complementary card and search. The first founder
-      appears with a reason line. Search again: no new row in `rerank_cache`.
+      is shown with a reason the assistant wrote. Add an unrelated third card: it is either
+      not returned, or returned and left out by the assistant. Note which.
 - [ ] Request an introduction from the second account. The first account gets an email with
       the card, the note and two links. Opening a link changes nothing; the button on the page
       does. Both people then get the introduction, each with the other as Reply-To.
@@ -188,15 +192,37 @@ pnpm --filter @adjacent/connector deploy:staging
 - [ ] Ask to delete your data. The rows are gone and the connector asks you to sign in again.
 - [ ] Repeat the connection in ChatGPT's developer mode.
 
+## Calibrate the matching floors
+
+**Do this before judging search quality.** Two numbers decide which cards are returned and
+who gets a new-match email, and both are absolute similarities whose right value depends on
+the embedding model (DESIGN.md sections 7.2 and 7.4). The defaults are guesses.
+
+```sh
+EMBED_BASE_URL=https://…/v1 EMBED_API_KEY=… EMBED_MODEL=<the Worker's model> \
+pnpm --filter @adjacent/connector eval
+```
+
+In the sweep at the bottom of the output:
+
+- **Candidate floor:** pick the highest value whose `recall` is still close to the "no
+  floor" row. `shown|none` should have dropped well below 10.
+- **Strong floor:** pick the value where `wait|none` is near 100% and `wait|mutual` is low.
+
+Set them as `MATCH_CANDIDATE_FLOOR` and `MATCH_STRONG_FLOOR` under `vars` in
+`wrangler.jsonc` for each environment, and redeploy. The evaluation cards are synthetic, so
+treat the result as a starting point and adjust once real cards exist: if friends see
+obviously unrelated people, raise the candidate floor; if they see nobody, lower it.
+
 ## Demo founders
 
-An empty network returns no matches. Before a directory reviewer or the first friends arrive,
-seed six fictional founders (three complementary pairs):
+An empty network returns no candidates. Before a directory reviewer or the first friends
+arrive, seed six fictional founders (three complementary pairs):
 
 ```sh
 DATABASE_URL="postgres://…" \
 EMBED_BASE_URL=https://…/v1 EMBED_API_KEY=… EMBED_MODEL=… \
-ANTHROPIC_API_KEY=… SEED_INBOX=you@your-domain \
+SEED_INBOX=you@your-domain \
 pnpm --filter @adjacent/connector seed
 ```
 
@@ -220,17 +246,11 @@ pages and `wrangler.jsonc` and fails while any remain. Beyond that:
 
 ## Choosing the embedding model
 
-`pnpm --filter @adjacent/connector eval` compares configurations on the labelled set (see
-DESIGN.md section 7.6). To test a model, point it at any OpenAI-compatible embeddings
-endpoint:
-
-```sh
-EMBED_BASE_URL=https://…/v1 EMBED_API_KEY=… EMBED_MODEL=… EMBED_DIM=1024 \
-ANTHROPIC_API_KEY=… pnpm --filter @adjacent/connector eval
-```
-
-A model of a different width works in the evaluation. Using it in the Worker means changing
-`EMBED_DIM` in `packages/db/src/schema.ts`, generating a migration, and setting `EMBED_MODEL`.
+The same `eval` command compares retrieval configurations on the labelled set (DESIGN.md
+section 7.6) for any model behind an OpenAI-compatible embeddings endpoint. Add
+`EMBED_DIM=…` for a model that is not 1024 wide. Using such a model in the Worker means
+changing `EMBED_DIM` in `packages/db/src/schema.ts`, generating a migration, and setting
+`EMBED_MODEL`.
 
 ## Not yet verified anywhere
 
@@ -239,9 +259,13 @@ These paths are covered by tests with stand-ins and have not met the real servic
 - **Hyperdrive and postgres.js inside the deployed Worker.** Tests use an in-process Postgres
   in Node. The first staging run is the first real connection. If queries hang or connections
   leak, `openDb` in `apps/connector/src/runtime.ts` is the place to look.
-- **Workers AI and the Anthropic API.** The adapters are tested against stand-ins for the
-  request and response shapes. The default embedding model name and its 1024 width, and the
-  forced-tool request to the Messages API, have not been exercised against the real services.
+- **Workers AI.** The adapter is tested against a stand-in for the request and response
+  shape. The default embedding model name and its 1024 width have not been exercised against
+  the real service.
+- **How real assistants follow the tool contract.** Whether Claude and ChatGPT write a
+  sensible `looking_for_profile`, show it before saving, and actually filter ten candidates
+  down to the good ones instead of listing them all. No test can cover this; the staging
+  checklist asks you to watch for it.
 - **Google's real endpoints.** Tests use a fake Google that signs its own tokens.
 - **Claude's and ChatGPT's real OAuth clients**, including whether Claude uses a client
   metadata document or dynamic registration against this server.

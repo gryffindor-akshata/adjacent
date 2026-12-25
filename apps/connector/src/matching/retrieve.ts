@@ -101,10 +101,10 @@ export async function lexicalList(deps: Deps, userId: string, limit: number): Pr
 }
 
 /**
- * Cards already judged worth showing to this version of the caller's card.
- * Carrying them into the pool costs nothing (the verdict is cached) and keeps
- * a known good match from dropping out when newer cards crowd the lists. It is
- * also how a match suggested by an admin reaches the search results.
+ * Pairs the people who run the service suggested by hand (`suggestMatch`),
+ * for this version of the caller's card. Similarity may disagree with a
+ * person's judgement, so these get their own list and reach the results
+ * whatever the vectors say.
  */
 async function knownGood(deps: Deps, userId: string, limit: number): Promise<string[]> {
   const rows = await deps.db
@@ -118,7 +118,6 @@ async function knownGood(deps: Deps, userId: string, limit: number): Promise<str
         eq(rerankCache.versionA, me.version),
       ),
     )
-    .where(sql`${rerankCache.score} >= ${deps.matching.minGrade}`)
     .orderBy(desc(rerankCache.score), desc(rerankCache.createdAt))
     .limit(limit);
   return rows.map((row) => row.id);
@@ -147,6 +146,9 @@ async function hydrate(
       offering: cards.offering,
       topic: topic.as("topic"),
       callerNeeds: similarity(cards.embOffering, me.embLookingFor).as("caller_needs"),
+      focus: (focus ? similarity(cards.embExploring, literal(focus)) : sql<number | null>`null`).as(
+        "focus_similarity",
+      ),
       candidateNeeds: similarity(cards.embLookingFor, me.embOffering).as("candidate_needs"),
     })
     .from(cards)
@@ -169,6 +171,7 @@ async function hydrate(
         firstName: row.firstName,
         card: cardFields(row),
         ...parts,
+        ...(row.focus !== null ? { focus: Number(row.focus) } : {}),
         score:
           WEIGHTS.topic * parts.topic +
           WEIGHTS.callerNeeds * parts.callerNeeds +
@@ -189,7 +192,7 @@ async function hydrate(
  *   they need    is what I bring close to the person they described needing?
  *   lexical      do our cards share specific terms?
  *   focus        (optional) is their problem close to the topic I just named?
- *   known good   cards already judged worth showing to this version of my card
+ *   suggested    pairs matched by hand for this version of my card
  */
 async function fused(deps: Deps, userId: string, focus: number[] | null): Promise<Candidate[]> {
   const { listSize, pool, reservePerList, lexical: useLexical } = deps.matching;
@@ -241,7 +244,7 @@ async function weighted(deps: Deps, userId: string, focus: number[] | null): Pro
   );
 }
 
-/** Candidates for the judge, best first by the retrieval strategy's own ordering. */
+/** Candidates for the caller's assistant, best first by the retrieval strategy's own ordering. */
 export function retrieveCandidates(
   deps: Deps,
   userId: string,

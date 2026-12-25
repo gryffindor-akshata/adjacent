@@ -151,8 +151,8 @@ export async function resolveFlaggedCard(
 export type SuggestResult = "suggested" | "not_found" | "same_owner" | "bad_reason";
 
 /**
- * Matches two founders by hand. Writes the top verdict for the pair in both
- * directions, so each appears in the other's next search with this reason, and
+ * Matches two founders by hand. Records the pair in both directions, so each
+ * leads the other's next search with this note attached, and
  * sends both the ordinary "you have a new match" email. No introduction is
  * created: each still decides for themselves whether to ask.
  */
@@ -163,7 +163,7 @@ export async function suggestMatch(
   rawReason: string,
 ): Promise<SuggestResult> {
   const reason = normalise(rawReason);
-  // The reason is shown outside the untrusted block, so it gets the same rules as a judge's.
+  // The note is shown outside the untrusted block as the service's own words, so it is held to plain-text rules.
   if (reason.length < 10 || [...reason].length > 160 || /[<>{}`]|https?:|www\.|@/i.test(reason))
     return "bad_reason";
 

@@ -1,6 +1,6 @@
 import type { Candidate } from "../ports";
 
-/** Weights of the original weighted-sum score. Now used only for the baseline strategy and the fallback threshold. */
+/** Weights of the weighted-sum score: the relevance floor, the strong-match test and the baseline strategy. */
 export const WEIGHTS = { topic: 0.5, callerNeeds: 0.25, candidateNeeds: 0.25 } as const;
 
 export function combine(
@@ -29,4 +29,20 @@ export function reciprocalRankFusion(lists: string[][], k = 60): string[] {
   return [...totals.entries()]
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
     .map(([id]) => id);
+}
+
+/**
+ * A match worth an email without anyone reading the cards: close overall, and
+ * at least one of the two has what the other is looking for. The second test
+ * matters because two people doing the very same thing score well on topic
+ * alone, and that is a candidate for the assistant to weigh, not a strong match.
+ */
+export function isStrong(
+  parts: Pick<Candidate, "topic" | "callerNeeds" | "candidateNeeds">,
+  strongFloor: number,
+): boolean {
+  return (
+    combine(parts) >= strongFloor &&
+    Math.max(parts.callerNeeds, parts.candidateNeeds) >= strongFloor
+  );
 }

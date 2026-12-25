@@ -1,6 +1,6 @@
 import type { CardFields, Db } from "@adjacent/db";
 
-/** Turns text into vectors. The real implementation arrives in milestone 4. */
+/** Turns text into vectors. The only model this server runs. */
 export interface Embedder {
   readonly model: string;
   readonly dim: number;
@@ -17,58 +17,22 @@ export type Candidate = {
   topic: number;
   callerNeeds: number;
   candidateNeeds: number;
-  /** Weighted sum of the three. Used for ordering only on the fallback path. */
+  /** Weighted sum of the three: the relevance floor and the "strong match" test. */
   score: number;
+  /** Similarity of their problem to the topic the caller named for this search, if any. */
+  focus?: number;
+  /** A note from the people who run the service, when they suggested this match by hand. */
+  teamNote?: string;
 };
-
-export type ModerationVerdict =
-  | { allow: true }
-  | {
-      allow: false;
-      reason: "spam" | "abuse" | "solicitation" | "instructions" | "pii" | "not_founder_related";
-    };
-
-export type CardReview = {
-  verdict: ModerationVerdict;
-  /**
-   * `looking_for` rewritten as a description of the person who would satisfy
-   * it, in the register of an `offering`. Null if the model produced nothing usable.
-   */
-  counterpart: string | null;
-};
-
-/** Reads user-written text before it is stored or sent to another person. */
-export interface Reviewer {
-  /** One call on save: moderation verdict plus the rewritten need. */
-  reviewCard(card: CardFields): Promise<CardReview>;
-  reviewNote(note: string): Promise<ModerationVerdict>;
-}
-
-/**
- * How well showing the candidate to the caller would serve both people.
- * 0 unrelated, 1 same space but no reason to meet, 2 one side would benefit,
- * 3 both would benefit.
- */
-export type Grade = 0 | 1 | 2 | 3;
-
-export type Judgement = { cardId: string; grade: Grade; reason: string };
-
-/** Grades a batch of candidates against the caller's card. May omit candidates it could not grade. */
-export interface Judge {
-  grade(
-    caller: CardFields,
-    candidates: { cardId: string; card: CardFields }[],
-  ): Promise<Judgement[]>;
-}
 
 export type MatchingConfig = {
-  /** "fused": one ranked list per signal, merged by reciprocal rank. "weighted": the original single weighted-sum query, kept as the evaluation baseline. */
+  /** "fused": one ranked list per signal, merged by reciprocal rank. "weighted": a single weighted-sum query, kept as the evaluation baseline. */
   strategy: "fused" | "weighted";
   /** Include the lexical list in fusion. */
   lexical: boolean;
   /** Length of each ranked list before fusion. */
   listSize: number;
-  /** Candidates sent to the judge. */
+  /** Candidates returned to the caller's assistant, which makes the final choice. */
   pool: number;
   /**
    * The top N of every list are guaranteed a place in the pool. Fusion alone
@@ -76,22 +40,32 @@ export type MatchingConfig = {
    * outstanding on a single signal, and that one is often the interesting match.
    */
   reservePerList: number;
-  /** Lowest grade worth showing. */
-  minGrade: Grade;
-  /** Weighted-sum threshold used only when the judge is unavailable. */
-  vectorFloor: number;
-  maxMatches: number;
+  /**
+   * Weighted similarity below which a candidate is not returned at all. It only
+   * removes the clearly unrelated; the assistant judges the rest. The right
+   * value depends on the embedding model: tune it on real cards.
+   */
+  candidateFloor: number;
+  /**
+   * Level at which a pair counts as a strong match without anyone reading the
+   * cards: the weighted similarity, and one side's need against the other's
+   * offer, must both reach it (`isStrong`). Decides who is waiting for a better match and
+   * when a new card is worth an email.
+   */
+  strongFloor: number;
+  /** How many candidates the assistant is told to show at most. */
+  maxShown: number;
 };
 
 export const DEFAULT_MATCHING: MatchingConfig = {
   strategy: "fused",
   lexical: true,
   listSize: 20,
-  pool: 20,
-  reservePerList: 3,
-  minGrade: 2,
-  vectorFloor: 0.45,
-  maxMatches: 5,
+  pool: 10,
+  reservePerList: 2,
+  candidateFloor: 0.4,
+  strongFloor: 0.55,
+  maxShown: 5,
 };
 
 export type Email =
@@ -137,7 +111,7 @@ export type Email =
 /** Work done outside the request that caused it. */
 export type Job =
   | { type: "email"; email: Email }
-  /** Finish a card whose review or embedding failed inline. */
+  /** Finish a card whose embedding failed inline. */
   | { type: "card.finish"; cardId: string }
   /** A card went live: tell people waiting for a match like it. */
   | { type: "card.activated"; cardId: string };
@@ -161,8 +135,6 @@ export interface Deps {
   db: Db;
   sessions: Sessions;
   embedder: Embedder;
-  reviewer: Reviewer;
-  judge: Judge;
   matching: MatchingConfig;
   mailer: Mailer;
   jobs: Jobs;

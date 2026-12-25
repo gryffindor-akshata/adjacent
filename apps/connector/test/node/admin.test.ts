@@ -142,7 +142,9 @@ async function held() {
   for (let i = 0; i < 3; i++) {
     const reporter = await world.user(`Reporter${i}`);
     await reporter.saveCard(CARDS.healthA);
-    const match = (await reporter.findMatches()).data.matches.find((m) => m.first_name === "Ben");
+    const match = (await reporter.findMatches()).data.candidates.find(
+      (m) => m.first_name === "Ben",
+    );
     await reporter.call("report_card", {
       match_id: match?.match_id,
       reason: "spam",
@@ -192,7 +194,7 @@ describe("admin pages", () => {
 
     const fresh = await world.user("Fresh");
     await fresh.saveCard(CARDS.healthA);
-    expect((await fresh.findMatches()).data.matches.map((m) => m.first_name)).toContain("Ben");
+    expect((await fresh.findMatches()).data.candidates.map((m) => m.first_name)).toContain("Ben");
     // Acting on it twice does nothing.
     await post(`/admin/cards/${card?.id}/reject`, {});
     expect((await cardOf(ben))?.status).toBe("active");
@@ -236,7 +238,7 @@ describe("admin pages", () => {
 describe("matching two founders by hand", () => {
   const REASON = "You both work on rural clinics and each has the skills the other lacks.";
 
-  /** Asha, and Rob in an unrelated field whom the judge would never pick, behind a crowd on Asha's topic. */
+  /** Asha, and Rob in an unrelated field whom similarity would never surface, behind a crowd on Asha's topic. */
   async function strangers() {
     const asha = await world.user("Asha");
     const rob = await world.user("Rob");
@@ -252,17 +254,21 @@ describe("matching two founders by hand", () => {
 
   it("makes each appear in the other's search with the admin's reason, and emails both", async () => {
     const { asha, rob, a, b } = await strangers();
-    expect((await asha.findMatches()).data.matches.map((m) => m.first_name)).not.toContain("Rob");
+    expect((await asha.findMatches()).data.candidates.map((m) => m.first_name)).not.toContain(
+      "Rob",
+    );
 
     const response = await post("/admin/match", { card_a: a, card_b: b, reason: REASON });
     expect(decodeURIComponent(response?.headers.get("location") ?? "")).toContain(
       "Match suggested",
     );
 
-    const forAsha = (await asha.findMatches()).data.matches.find((m) => m.first_name === "Rob");
-    const forRob = (await rob.findMatches()).data.matches.find((m) => m.first_name === "Asha");
-    expect(forAsha?.reason).toBe(REASON);
-    expect(forRob?.reason).toBe(REASON);
+    const forAsha = (await asha.findMatches()).data.candidates.find((m) => m.first_name === "Rob");
+    const forRob = (await rob.findMatches()).data.candidates.find((m) => m.first_name === "Asha");
+    expect(forAsha?.team_note).toBe(REASON);
+    expect(forRob?.team_note).toBe(REASON);
+    // A hand-made suggestion leads the list.
+    expect((await asha.findMatches()).data.candidates[0]?.first_name).toBe("Rob");
 
     const alerts = world.queue.flatMap((job) =>
       job.type === "email" && job.email.kind === "match_alert" ? [job.email] : [],
@@ -282,7 +288,9 @@ describe("matching two founders by hand", () => {
       ...CARDS.robots,
       offering: "Firmware development skills and a small machine shop",
     });
-    expect((await asha.findMatches()).data.matches.map((m) => m.first_name)).not.toContain("Rob");
+    expect((await asha.findMatches()).data.candidates.map((m) => m.first_name)).not.toContain(
+      "Rob",
+    );
   });
 
   it("refuses a reason with markup or links, the same card twice, and cards that are not live", async () => {

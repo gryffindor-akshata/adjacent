@@ -9,6 +9,16 @@ export const cardSchema = z.object({
   offering: field("What the user brings."),
 });
 
+/** What save_card accepts: the card, plus the assistant's own rewrite of the need. */
+export const saveCardSchema = cardSchema.extend({
+  looking_for_profile: z
+    .string()
+    .optional()
+    .describe(
+      "Write this yourself from looking_for alone: one sentence describing the person who would answer it, phrased the way that person would describe what they offer (for example looking_for 'a technical cofounder who has built scheduling software' becomes 'Engineer who has built scheduling software and wants to cofound'). Used only for matching and never shown to anyone. Add nothing that is not in looking_for. Plain text, 20 to 280 characters, no links or contact details.",
+    ),
+});
+
 export const cardStatusSchema = z.enum(["pending", "active", "paused", "expired", "rejected"]);
 export const introStatusSchema = z.enum(["pending", "accepted", "declined", "expired"]);
 

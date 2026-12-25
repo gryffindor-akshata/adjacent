@@ -43,7 +43,7 @@ async function pair() {
   const ben = await world.user("Ben");
   await asha.saveCard(CARDS.healthA);
   await ben.saveCard(CARDS.healthB);
-  const matchId = (await asha.findMatches()).data.matches[0]?.match_id ?? "";
+  const matchId = (await asha.findMatches()).data.candidates[0]?.match_id ?? "";
   return { asha, ben, matchId };
 }
 
@@ -541,10 +541,11 @@ describe("cards finished in the background", () => {
   const cardOf = async (user: TestUser) =>
     (await world.db.select().from(cards).where(eq(cards.userId, user.id)))[0];
 
-  it("queues a finish job for a pending card, then activates it when the providers are back", async () => {
+  it("queues a finish job for a pending card, then activates it when embeddings are back", async () => {
     const asha = await world.user("Asha");
-    world.reviewer.failing = true;
-    await asha.saveCard(CARDS.healthA);
+    const profile = "Engineer with machine learning experience who wants to cofound";
+    world.embedder.failing = true;
+    await asha.saveCard({ ...CARDS.healthA, looking_for_profile: profile });
     const card = await cardOf(asha);
     expect(world.queue).toEqual([{ type: "card.finish", cardId: card?.id }]);
 
@@ -552,40 +553,25 @@ describe("cards finished in the background", () => {
     await expect(finishPendingCard(world.deps, card?.id ?? "")).rejects.toThrow();
     expect((await cardOf(asha))?.status).toBe("pending");
 
-    world.reviewer.failing = false;
-    world.reviewer.rewrite = () => "Engineer with machine learning experience who wants to cofound";
+    world.embedder.failing = false;
+    world.embedder.seen.length = 0;
     expect(await finishPendingCard(world.deps, card?.id ?? "")).toBe("active");
+    // The profile saved with the card is what gets embedded for the need.
+    expect(world.embedder.seen[1]).toBe(profile);
     const finished = await cardOf(asha);
-    expect(finished).toMatchObject({
-      status: "active",
-      counterpart: "Engineer with machine learning experience who wants to cofound",
-    });
+    expect(finished).toMatchObject({ status: "active", counterpart: profile });
     expect(finished?.embExploring).toHaveLength(1024);
     expect(world.queue.at(-1)).toEqual({ type: "card.activated", cardId: card?.id });
     // Running it again is harmless.
     expect(await finishPendingCard(world.deps, card?.id ?? "")).toBe("skipped");
   });
 
-  it("rejects a pending card the reviewer refuses, and tells the owner why on their next look", async () => {
+  it("does not overwrite a card the owner saved again in the meantime", async () => {
     const asha = await world.user("Asha");
     world.embedder.failing = true;
     await asha.saveCard(CARDS.healthA);
-    world.embedder.failing = false;
-    world.reviewer.verdict = { allow: false, reason: "solicitation" };
-    expect(await finishPendingCard(world.deps, (await cardOf(asha))?.id ?? "")).toBe("rejected");
-    expect(await cardOf(asha)).toMatchObject({
-      status: "rejected",
-      rejectedReason: "solicitation",
-    });
-    expect((await asha.findMatches()).error?.code).toBe("card_rejected");
-  });
-
-  it("does not overwrite a card the owner saved again in the meantime", async () => {
-    const asha = await world.user("Asha");
-    world.reviewer.failing = true;
-    await asha.saveCard(CARDS.healthA);
     const stale = await cardOf(asha);
-    world.reviewer.failing = false;
+    world.embedder.failing = false;
     await asha.saveCard({
       ...CARDS.healthA,
       offering: "A newer description of what I bring to the table",
@@ -602,7 +588,9 @@ describe("cards held for review", () => {
     for (let i = 0; i < 3; i++) {
       const reporter = await world.user(`Reporter${i}`);
       await reporter.saveCard(CARDS.healthA);
-      const match = (await reporter.findMatches()).data.matches.find((m) => m.first_name === "Ben");
+      const match = (await reporter.findMatches()).data.candidates.find(
+        (m) => m.first_name === "Ben",
+      );
       await reporter.call("report_card", { match_id: match?.match_id, reason: "spam" });
     }
     return ben;
@@ -625,7 +613,9 @@ describe("cards held for review", () => {
 
     const fresh = await world.user("Fresh");
     await fresh.saveCard(CARDS.healthA);
-    expect((await fresh.findMatches()).data.matches.map((m) => m.first_name)).not.toContain("Ben");
+    expect((await fresh.findMatches()).data.candidates.map((m) => m.first_name)).not.toContain(
+      "Ben",
+    );
     expect((await world.db.select().from(cards).where(eq(cards.userId, ben.id)))[0]?.status).toBe(
       "flagged",
     );
@@ -687,7 +677,7 @@ describe("new-match alerts", () => {
     const asha = await waiting();
     const ben = await world.user("Ben");
     await ben.saveCard(CARDS.healthB);
-    expect((await asha.findMatches()).data.matches).toHaveLength(1);
+    expect((await asha.findMatches()).data.candidates).toHaveLength(1);
     expect(await notifyWaiting(world.deps, activated().at(-1) ?? "")).toBe(0);
   });
 });

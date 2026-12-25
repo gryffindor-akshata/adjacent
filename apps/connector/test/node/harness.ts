@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url";
-import type { CardFields } from "@adjacent/db";
 import { type Db, EMBED_DIM, schema, users } from "@adjacent/db";
 import { PGlite } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
@@ -10,18 +9,12 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { uuidv7 } from "../../src/ids";
 import { createServer } from "../../src/mcp/server";
 import {
-  type CardReview,
   DEFAULT_MATCHING,
   type Deps,
   type Email,
   type Embedder,
-  type Grade,
   type Job,
-  type Judge,
-  type Judgement,
   type MatchingConfig,
-  type ModerationVerdict,
-  type Reviewer,
 } from "../../src/ports";
 
 const MIGRATIONS = fileURLToPath(new URL("../../../../packages/db/migrations", import.meta.url));
@@ -67,76 +60,6 @@ export function cosine(a: number[], b: number[]): number {
   return dot;
 }
 
-export class ScriptedReviewer implements Reviewer {
-  verdict: ModerationVerdict = { allow: true };
-  failing = false;
-  /** What the "model" rewrites a need into. Null means no rewrite, so the raw need is embedded. */
-  rewrite: (card: CardFields) => string | null = () => null;
-  calls: string[] = [];
-
-  async reviewCard(card: CardFields): Promise<CardReview> {
-    this.calls.push("card");
-    if (this.failing) throw new Error("reviewer down");
-    return { verdict: this.verdict, counterpart: this.verdict.allow ? this.rewrite(card) : null };
-  }
-
-  async reviewNote(): Promise<ModerationVerdict> {
-    this.calls.push("note");
-    if (this.failing) throw new Error("reviewer down");
-    return this.verdict;
-  }
-}
-
-/**
- * Grades by word overlap, following the rubric mechanically: related topic
- * plus fit in both directions is 3, one direction 2, topic only 1, else 0.
- * Tests that care about a specific grade set `override`.
- */
-export class OverlapJudge implements Judge {
-  failing = false;
-  override:
-    | ((caller: CardFields, candidate: CardFields) => { grade: Grade; reason?: string } | null)
-    | null = null;
-  /** Card IDs graded, one array per call. */
-  calls: string[][] = [];
-  private readonly embedder = new HashingEmbedder();
-
-  async grade(
-    caller: CardFields,
-    candidates: { cardId: string; card: CardFields }[],
-  ): Promise<Judgement[]> {
-    this.calls.push(candidates.map((c) => c.cardId));
-    if (this.failing) throw new Error("judge down");
-    const out: Judgement[] = [];
-    for (const { cardId, card } of candidates) {
-      const scripted = this.override?.(caller, card);
-      if (scripted) {
-        out.push({
-          cardId,
-          grade: scripted.grade,
-          reason: scripted.reason ?? "You two have complementary strengths.",
-        });
-        continue;
-      }
-      const [ce, cl, co, de, dl, dof] = await this.embedder.embed([
-        caller.exploring,
-        caller.looking_for,
-        caller.offering,
-        card.exploring,
-        card.looking_for,
-        card.offering,
-      ]);
-      const topic = cosine(ce ?? [], de ?? []);
-      const theyOffer = cosine(cl ?? [], dof ?? []) >= 0.3;
-      const theyNeed = cosine(dl ?? [], co ?? []) >= 0.3;
-      const grade: Grade =
-        topic < 0.25 ? 0 : theyOffer && theyNeed ? 3 : theyOffer || theyNeed ? 2 : 1;
-      out.push({ cardId, grade, reason: "You work on related problems and can help each other." });
-    }
-    return out;
-  }
-}
-
 export type World = Awaited<ReturnType<typeof createWorld>>;
 
 /** One in-process Postgres with the real migrations applied, plus fakes for every outbound port. */
@@ -150,8 +73,6 @@ export async function createWorld() {
   const revoked: string[] = [];
   const queue: Job[] = [];
   const embedder = new HashingEmbedder();
-  const reviewer = new ScriptedReviewer();
-  const judge = new OverlapJudge();
   const matching: MatchingConfig = { ...DEFAULT_MATCHING };
   const flags = { mailFails: false };
 
@@ -163,8 +84,6 @@ export async function createWorld() {
       },
     },
     embedder,
-    reviewer,
-    judge,
     matching,
     mailer: {
       async send(email) {
@@ -188,8 +107,6 @@ export async function createWorld() {
     /** Jobs enqueued through `deps.jobs` (not emails sent through `deps.mailer`). */
     queue,
     embedder,
-    reviewer,
-    judge,
     matching,
     flags,
     advance(days: number) {
@@ -204,13 +121,6 @@ export async function createWorld() {
       queue.length = 0;
       embedder.failing = false;
       embedder.seen.length = 0;
-      reviewer.failing = false;
-      reviewer.verdict = { allow: true };
-      reviewer.rewrite = () => null;
-      reviewer.calls.length = 0;
-      judge.failing = false;
-      judge.override = null;
-      judge.calls.length = 0;
       Object.assign(matching, DEFAULT_MATCHING);
       flags.mailFails = false;
       now = new Date("2027-01-10T12:00:00Z");
@@ -275,18 +185,25 @@ export class TestUser {
     };
   }
 
-  saveCard(card: { exploring: string; looking_for: string; offering: string }) {
+  saveCard(card: {
+    exploring: string;
+    looking_for: string;
+    offering: string;
+    looking_for_profile?: string;
+  }) {
     return this.call<{ status: string; version: number; expires_at: string }>("save_card", card);
   }
 
   findMatches(focus?: string) {
     return this.call<{
-      matches: {
+      your_card: Record<string, string>;
+      candidates: {
         match_id: string;
         first_name: string;
         card: Record<string, string>;
-        reason: string;
+        team_note?: string;
       }[];
+      show_at_most: number;
       notify_when_available: boolean;
     }>("find_matches", focus === undefined ? {} : { focus });
   }

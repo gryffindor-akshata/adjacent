@@ -180,8 +180,6 @@ export function installRuntime(google: FakeGoogle) {
           db: brokenDb,
           sessions,
           embedder: { model: "none", dim: 1, embed: unavailable },
-          reviewer: { reviewCard: unavailable, reviewNote: unavailable },
-          judge: { grade: unavailable },
           matching: DEFAULT_MATCHING,
           mailer: { send: unavailable },
           jobs: { enqueue: unavailable },

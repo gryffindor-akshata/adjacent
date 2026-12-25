@@ -10,8 +10,9 @@ A connector for Claude and ChatGPT that introduces founders who are exploring th
 ## Status
 
 All seven milestones are built: sign-in, nine tools, matching, email introductions with signed
-links, background jobs, rate limits, an admin page, the public pages and a demo seeder. It is
-tested against stand-ins (185 tests) and **has never been deployed**: no real Google, Postgres,
+links, background jobs, rate limits, an admin page, the public pages and a demo seeder. The
+server runs no language model: it retrieves candidates, and each user's own assistant judges
+them. It is tested against stand-ins (171 tests) and **has never been deployed**: no real Google, Postgres,
 model, email or client call has been made. [`SETUP.md`](SETUP.md) is the path to a staging
 deploy and lists what that first run has to prove.
 

@@ -40,10 +40,23 @@
   <tr><th>Information</th><th>Where it comes from</th><th>Why</th></tr>
   <tr><td>Name, email address and Google account identifier</td><td>Google, when you sign in</td><td>To identify your account, show your first name on your card, and email you</td></tr>
   <tr><td>Your card: three short texts you approve</td><td>Your assistant, at your instruction</td><td>To match you with other founders and show them your card</td></tr>
-  <tr><td>A rewritten form of your “looking for” text, and numeric representations (embeddings) of your card</td><td>Generated from your card</td><td>To find matches. The rewritten text is never shown to anyone</td></tr>
+  <tr>
+          <td>One line describing who you are looking for, written by your assistant from your card</td>
+          <td>Your assistant, at your instruction</td>
+          <td>To find matches. It is never shown to anyone</td>
+        </tr>
+        <tr>
+          <td>Numeric representations (embeddings) of your card</td>
+          <td>Generated from your card</td>
+          <td>To find matches</td>
+        </tr>
   <tr><td>Introduction requests, notes, responses and whether you found an introduction useful</td><td>You</td><td>To deliver introductions and learn whether they help</td></tr>
   <tr><td>Reports and blocks you make</td><td>You</td><td>To keep the service safe and hide people from each other</td></tr>
-  <tr><td>Which cards were shown to you, and automated judgements of how well two cards fit</td><td>Generated when you search</td><td>To validate introduction requests and avoid repeating work</td></tr>
+  <tr>
+          <td>Which cards were returned to your assistant</td>
+          <td>Generated when you search</td>
+          <td>To validate introduction requests</td>
+        </tr>
   <tr><td>Usage events (for example “card saved”, “search run”), without card text, names or email addresses</td><td>Generated</td><td>To measure and improve the service</td></tr>
   <tr><td>Sign-in sessions and email preferences</td><td>Generated</td><td>To keep you connected and respect your choices</td></tr>
 </table>
@@ -51,9 +64,9 @@
 
 <h2>Who sees your information</h2>
 <ul>
-  <li><strong>Other founders</strong> see your first name and your card when it matches theirs. If you request an introduction, the recipient also sees your note.</li>
+  <li><strong>Other founders' assistants</strong> receive your first name and your card when it is close to theirs, and decide whether to show it to that founder. If you request an introduction, the recipient also sees your note.</li>
   <li><strong>Your full name and email address</strong> are shared with one other founder only when an introduction between you is accepted.</li>
-  <li><strong>The assistants of other founders</strong> process your card text in order to display it.</li>
+  <li><strong>The AI providers behind those assistants</strong> (for example Anthropic or OpenAI) therefore process your card text, under their own terms with that founder.</li>
   <li><strong>Our administrators</strong> can see cards and account email addresses to review reports and suggest matches.</li>
 </ul>
 
@@ -63,7 +76,6 @@
   <tr><td>Cloudflare</td><td>Hosting, sign-in sessions, queues, and computing embeddings (Workers AI)</td><td>All requests; card text for embedding</td></tr>
   <tr><td>Neon</td><td>Database</td><td>Everything listed above</td></tr>
   <tr><td>Google</td><td>Sign-in</td><td>Your Google identity</td></tr>
-  <tr><td>Anthropic</td><td>Automated review of cards and notes, rewriting the “looking for” text, and judging how well cards fit</td><td>Card text and notes, without names or email addresses</td></tr>
   <tr><td>Resend</td><td>Sending email</td><td>Your email address and the content of emails we send you</td></tr>
 </table>
 <p>We do not sell your information or share it for advertising.</p>
@@ -71,7 +83,7 @@
 <h2>How long we keep it</h2>
 <ul>
   <li>A card expires 30 days after you last saved or renewed it and is deleted 90 days after expiry.</li>
-  <li>Records of which cards you were shown are deleted after 30 days. Automated fit judgements are deleted after 60 days.</li>
+  <li>Records of which cards were returned to your assistant are deleted after 30 days.</li>
   <li>An introduction request that was declined or expired is deleted about a year after it closed. Accepted introductions are kept while your account exists.</li>
   <li>Usage events are kept without anything that identifies you once your account is deleted.</li>
 </ul>
@@ -86,7 +98,7 @@
 <p><span class="todo">[[ADD: legal bases, international transfers, rights under GDPR/CCPA and complaint routes, as they apply to you.]]</span></p>
 
 <h2>Automated decisions</h2>
-<p>Cards and notes are reviewed automatically and can be refused, with a reason you can act on. Matches are chosen automatically. A card that several people report is hidden until a person reviews it.</p>
+<p>Which cards are returned to an assistant is decided automatically, by similarity between cards. Cards and notes are checked against fixed rules (length, no links or contact details) and refused if they break them, with the reason. No AI model on our side reads your card. A card that several people report is hidden until a person reviews it.</p>
 
 <h2>Children</h2>
 <p>Adjacent is for adults starting companies. It is not directed at anyone under 18.</p>

@@ -28,8 +28,9 @@ the site and config).
 **Description.** Adjacent introduces founders who are exploring the same problem. While
 thinking an idea through with your assistant, ask it to find others working on it. The
 assistant drafts a three-line card (what you are exploring, what you are looking for, what
-you offer) and publishes it only when you approve. You see up to five founders whose cards
-fit yours, each with a one-line reason, and can ask for an introduction. The other person
+you offer) and publishes it only when you approve. Adjacent returns the founders whose cards
+are nearest yours; your assistant picks the ones worth meeting and says why, and you can ask
+for an introduction. The other person
 chooses whether to accept; names and email addresses are exchanged only if they do.
 Adjacent never receives your conversation.
 
@@ -46,30 +47,32 @@ Every tool has a `title`, and `readOnlyHint`, `destructiveHint` and `openWorldHi
 explicitly. The authoritative list is what `tools/list` returns; `DESIGN.md` section 4 has
 the contracts.
 
-| Tool               | Kind                         | Notes for the reviewer                                        |
-| ------------------ | ---------------------------- | ------------------------------------------------------------- |
-| `get_my_card`      | read-only                    |                                                               |
-| `save_card`        | write                        | Publishes user-approved text to other users of the service.   |
-| `set_card_status`  | write                        | Pause, resume, renew.                                         |
-| `find_matches`     | read-only                    | Returns other users' text, delimited and marked untrusted.    |
-| `request_intro`    | write, reaches a third party | Sends one email to another user. Five a week.                 |
-| `list_intros`      | read-only                    |                                                               |
-| `respond_to_intro` | write                        | Accepting shares the caller's name and email with one person. |
-| `report_card`      | write                        | Also blocks the author for the caller.                        |
-| `delete_my_data`   | destructive                  | Immediate and complete.                                       |
+| Tool               | Kind                         | Notes for the reviewer                                                                                     |
+| ------------------ | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `get_my_card`      | read-only                    |                                                                                                            |
+| `save_card`        | write                        | Publishes user-approved text to other users. Also takes one assistant-written line used only for matching. |
+| `set_card_status`  | write                        | Pause, resume, renew.                                                                                      |
+| `find_matches`     | read-only                    | Returns up to 10 candidates for the assistant to judge. Other users' text, delimited and marked untrusted. |
+| `request_intro`    | write, reaches a third party | Sends one email to another user. Five a week.                                                              |
+| `list_intros`      | read-only                    |                                                                                                            |
+| `respond_to_intro` | write                        | Accepting shares the caller's name and email with one person.                                              |
+| `report_card`      | write                        | Also blocks the author for the caller.                                                                     |
+| `delete_my_data`   | destructive                  | Immediate and complete.                                                                                    |
 
 ## Data handling, for the review form
 
-- **Collected:** Google name and email; the three card fields the user approves; intro notes
-  and responses; reports and blocks. No conversation content.
+- **Collected:** Google name and email; the three card fields the user approves, plus one
+  line the assistant derives from them for matching; intro notes and responses; reports and
+  blocks. No conversation content.
 - **Shared with other users:** first name and card in search results; full name and email
   only on an accepted introduction, to the one other party.
 - **Processors:** Cloudflare (hosting, embeddings), Neon (database), Google (sign-in),
-  Anthropic (review and matching of card text, no names or addresses), Resend (email).
+  Resend (email). No language model provider: the server calls none.
 - **Retention and deletion:** see `/privacy`. `delete_my_data` removes everything at once.
 - **User-generated content from other users** reaches the model. Mitigations: length and
-  character limits, no links or contact details, automated review on save, typed fields,
-  explicit untrusted-text delimiters, server instructions, report and block.
+  character limits, no links or contact details, typed fields, explicit untrusted-text
+  delimiters, server instructions, report and block with human review. There is no automated
+  content review; expect a reviewer to ask about this.
 
 ## Reviewer test account
 
@@ -91,7 +94,8 @@ Directories ask for an account the reviewer can use, with data in it.
 
 1. Add the connector by URL and sign in with the test account.
 2. "Show me my Adjacent card."
-3. "Find me matches." Expect up to five fictional founders with a reason each.
+3. "Find me matches." Expect up to five fictional founders, each with a reason written by
+   the assistant.
 4. "Ask the first one for an introduction; say I'd like to compare notes on onboarding."
    The assistant should confirm before sending. We accept it from our side within a day, and
    the test account's inbox receives the introduction.

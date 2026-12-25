@@ -2,7 +2,7 @@ import type { CardFields, IntroStatus } from "@adjacent/db";
 import { blocks, cards, impressions, intros, users } from "@adjacent/db";
 import { and, count, desc, eq, gt, inArray, lte, or } from "drizzle-orm";
 import { fromExternalId, toExternalId, uuidv7 } from "../ids";
-import type { Deps, ModerationVerdict } from "../ports";
+import type { Deps } from "../ports";
 import { NOTE, validateText } from "../safety/validate";
 import { ToolError } from "./errors";
 import {
@@ -31,16 +31,6 @@ function betweenUsers(a: string, b: string) {
     and(eq(intros.fromUser, b), eq(intros.toUser, a)),
   );
 }
-
-const NOTE_REJECTIONS: Record<Exclude<ModerationVerdict, { allow: true }>["reason"], string> = {
-  spam: "The note reads as promotional. Say why you would like to talk.",
-  abuse: "The note contains abusive language.",
-  solicitation: "Notes cannot be used to sell services or recruit.",
-  instructions:
-    "The note contains text addressed to an AI assistant. Write it to the person directly.",
-  pii: "Leave contact details out of the note. They are shared automatically if the person accepts.",
-  not_founder_related: "The note should explain why you would like an introduction.",
-};
 
 export type RequestIntroResult = {
   intro_id: string;
@@ -165,24 +155,6 @@ export async function requestIntro(
       and(eq(intros.toUser, recipientId), eq(intros.status, "pending"), gt(intros.expiresAt, now)),
     );
   if ((pending?.n ?? 0) >= LIMITS.maxPendingReceived) throw unavailable();
-
-  // Fails closed: without a moderation verdict nothing is sent to another person.
-  let verdict: ModerationVerdict;
-  try {
-    verdict = await deps.reviewer.reviewNote(note.value);
-  } catch {
-    throw new ToolError(
-      "temporarily_unavailable",
-      "Introductions are temporarily unavailable. Try again shortly.",
-      {
-        retryAfterSeconds: 60,
-      },
-    );
-  }
-  if (!verdict.allow) {
-    const message = NOTE_REJECTIONS[verdict.reason];
-    throw new ToolError("validation_failed", message, { fields: { note: message } });
-  }
 
   const id = uuidv7(now.getTime());
   const linkNonce = randomHex(32);

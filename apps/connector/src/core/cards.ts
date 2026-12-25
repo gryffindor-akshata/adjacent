@@ -2,8 +2,8 @@ import type { CardFields, CardStatus } from "@adjacent/db";
 import { cards } from "@adjacent/db";
 import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "../ids";
-import type { Deps, ModerationVerdict } from "../ports";
-import { CARD_FIELD, normalise, validateText } from "../safety/validate";
+import type { Deps } from "../ports";
+import { CARD_FIELD, validateText } from "../safety/validate";
 import { ToolError } from "./errors";
 import {
   addDays,
@@ -43,33 +43,21 @@ const FIELD_LABELS = {
   offering: "What you offer",
 } as const;
 
-const REJECTION_MESSAGES: Record<Exclude<ModerationVerdict, { allow: true }>["reason"], string> = {
-  spam: "The card reads as promotional. Describe what you are working on instead.",
-  abuse: "The card contains abusive language.",
-  solicitation: "Cards cannot be used to sell services or recruit. Describe what you are building.",
-  instructions:
-    "The card contains text addressed to an AI assistant. Write it as a plain description for other founders.",
-  pii: "The card contains personal details. Remove names, contact details and identifying information.",
-  not_founder_related: "Cards are for founders describing what they are building or exploring.",
-};
-
 /**
- * The rewrite is model output derived from user text. It is never shown to
- * anyone, only embedded, but it is still bounded and normalised before storage.
+ * What the assistant sends when saving: the three card fields the user
+ * approved, plus its own rewrite of `looking_for` as the person who would
+ * answer it. The rewrite is never shown to anyone. It is embedded in place of
+ * the raw need, so that needs and offers are compared in the same register
+ * (DESIGN.md section 7.1).
  */
-function usableCounterpart(raw: string | null): string | null {
-  if (!raw) return null;
-  const text = normalise(raw);
-  if (text.length < 10) return null;
-  return [...text].slice(0, 400).join("");
-}
+export type SaveCardInput = CardFields & { looking_for_profile?: string | undefined };
 
 export type SaveCardResult = { status: VisibleCardStatus; version: number; expires_at: string };
 
 export async function saveCard(
   deps: Deps,
   userId: string,
-  input: CardFields,
+  input: SaveCardInput,
 ): Promise<SaveCardResult> {
   await enforceDailyLimit(
     deps,
@@ -86,35 +74,36 @@ export async function saveCard(
     if (result.ok) clean[key] = result.value;
     else fieldErrors[key] = result.message;
   }
+  // The rewrite comes from the caller's own assistant, so it is held to the same
+  // rules as the card: same length, no links, no contact details, no markup.
+  // That bounds how far it can be stuffed to appear in more searches.
+  let counterpart: string | null = null;
+  if (input.looking_for_profile !== undefined && input.looking_for_profile.trim() !== "") {
+    const result = validateText(input.looking_for_profile, {
+      ...CARD_FIELD,
+      label: "The looking-for profile",
+    });
+    if (result.ok) counterpart = result.value;
+    else fieldErrors.looking_for_profile = result.message;
+  }
   if (Object.keys(fieldErrors).length > 0) {
     throw new ToolError("validation_failed", Object.values(fieldErrors).join(" "), {
       fields: fieldErrors,
     });
   }
 
-  // One model call reviews the card and rewrites the need; then the three
-  // texts are embedded. Both run inline so the card is searchable as soon as
-  // this call returns. If either provider is unavailable the card is stored as
-  // `pending` (invisible to search) for the queue to finish.
+  // Embedded inline so the card is searchable as soon as this call returns. If
+  // the embedding service is unavailable the card is stored as `pending`
+  // (invisible to search) for the queue to finish.
   let ready = true;
   let embeddings: number[][] | null = null;
-  let counterpart: string | null = null;
   try {
-    const review = await deps.reviewer.reviewCard(clean);
-    if (!review.verdict.allow) {
-      await track(deps, userId, "card.rejected", { reason: review.verdict.reason });
-      throw new ToolError("card_rejected", REJECTION_MESSAGES[review.verdict.reason]);
-    }
-    counterpart = usableCounterpart(review.counterpart);
-    // The need is embedded as the person who would satisfy it, so that it sits
-    // in the same register as other people's offers (DESIGN.md section 7.1).
     embeddings = await deps.embedder.embed([
       clean.exploring,
       counterpart ?? clean.looking_for,
       clean.offering,
     ]);
-  } catch (error) {
-    if (error instanceof ToolError) throw error;
+  } catch {
     ready = false;
   }
 

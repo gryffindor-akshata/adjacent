@@ -32,7 +32,9 @@ describe("static site", () => {
 
   it("the privacy policy names every company that processes user data", async () => {
     const html = await (await page("/privacy")).text();
-    for (const processor of ["Cloudflare", "Neon", "Google", "Anthropic", "Resend"]) {
+    // No model provider is a processor: the server calls none.
+    expect(html).toContain("No AI model on our side reads your card");
+    for (const processor of ["Cloudflare", "Neon", "Google", "Resend"]) {
       expect(html, processor).toContain(processor);
     }
   });

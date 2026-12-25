@@ -34,21 +34,22 @@ describe("demo data", () => {
       ),
     ).toBe(true);
 
-    // A real user's search reaches every demo card. Whether two cards fit is the
-    // judge's call; the word-overlap fake cannot see paraphrase, so it is scripted here.
+    expect(rows.every((c) => (c.counterpart ?? "").length >= 20)).toBe(true);
+
+    // A real user's search reaches the demo founders. Which of them is worth
+    // an introduction is the assistant's call, not this server's.
+    world.matching.candidateFloor = -1;
     const visitor = await world.user("Visitor");
     await visitor.saveCard(priya.card);
-    world.judge.override = (_caller, card) =>
-      card.offering.startsWith("Backend engineering") ? { grade: 3 } : { grade: 0 };
     const found = await visitor.findMatches();
-    expect(world.judge.calls.at(-1)).toHaveLength(SEED_FOUNDERS.length);
-    expect(found.data.matches.map((m) => m.first_name)).toEqual(["Marcus"]);
+    expect(found.data.candidates).toHaveLength(SEED_FOUNDERS.length);
   });
 
-  it("every demo card passes the same validation as a user's card", async () => {
+  it("every demo card and profile passes the same validation as a user's", async () => {
     for (const founder of SEED_FOUNDERS) {
       const user = await world.user(`Check${founder.firstName}`);
-      expect((await user.saveCard(founder.card)).ok, founder.key).toBe(true);
+      const reply = await user.saveCard({ ...founder.card, looking_for_profile: founder.profile });
+      expect(reply.ok, founder.key).toBe(true);
     }
   });
 

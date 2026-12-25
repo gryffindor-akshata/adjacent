@@ -1,12 +1,19 @@
 import type { CardFields } from "@adjacent/db";
-import type { Grade } from "../src/ports";
+
+/**
+ * How well showing one founder to another would serve both.
+ * 0 unrelated, 1 same space but no reason to meet, 2 one side would benefit,
+ * 3 both would benefit.
+ */
+export type Grade = 0 | 1 | 2 | 3;
 
 /**
  * A synthetic evaluation set with labels that follow from how it is built.
  *
  * Eight problem spaces, five founder roles in each, plus four founders who
  * are alone in their space. The label for a pair depends only on the two
- * roles and on whether the spaces match, per the rubric in DESIGN.md 7.4.
+ * roles and on whether the spaces match, per the rubric above (the one the
+ * assistant is given in the find_matches description).
  *
  * LIMITS. The cards are templated, so they are cleaner and more alike than
  * real ones, and the labels encode the author's opinion of who should meet.

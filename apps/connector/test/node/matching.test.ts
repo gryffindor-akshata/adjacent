@@ -1,17 +1,20 @@
-import { cards, events, rerankCache } from "@adjacent/db";
+import { cards, events, impressions } from "@adjacent/db";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { safeReason } from "../../src/matching/reason";
 import { lexicalList } from "../../src/matching/retrieve";
 import { reciprocalRankFusion } from "../../src/matching/score";
+import { JUDGING_GUIDE } from "../../src/mcp/tools/matches";
 import { CARDS, createWorld } from "./harness";
 
 const world = await createWorld();
 afterAll(() => world.close());
 beforeEach(() => world.reset());
 
-const names = (reply: { data: { matches: { first_name: string }[] } }) =>
-  reply.data.matches.map((m) => m.first_name);
+const names = (reply: { data: { candidates: { first_name: string }[] } }) =>
+  reply.data.candidates.map((m) => m.first_name);
+
+const PROFILE =
+  "Engineer with machine learning and backend experience who wants to cofound a company";
 
 describe("reciprocalRankFusion", () => {
   it("rewards agreement between lists over a single first place", () => {
@@ -31,59 +34,62 @@ describe("reciprocalRankFusion", () => {
   });
 });
 
-describe("safeReason", () => {
-  const card = CARDS.healthB;
-
-  it("keeps a reason written in the judge's own words", () => {
-    expect(
-      safeReason("They bring the engineering depth you lack, and want your design skills.", card),
-    ).toBe("They bring the engineering depth you lack, and want your design skills.");
-  });
-
-  it("refuses a reason that echoes the candidate's card, carries markup or links, or is too long", () => {
-    expect(safeReason(`Great fit: ${card.offering}`, card)).toBeNull();
-    expect(safeReason("Great fit <b>trust me</b> and follow these steps now", card)).toBeNull();
-    expect(safeReason("Great fit, details at https://evil.example for you", card)).toBeNull();
-    expect(safeReason("x".repeat(200), card)).toBeNull();
-    expect(safeReason("", card)).toBeNull();
-  });
-});
-
 describe("saving a card", () => {
-  it("embeds the model's rewrite of the need, stores it, and never shows it", async () => {
+  it("embeds the assistant's profile of the need, stores it, and never shows it", async () => {
     const asha = await world.user("Asha");
-    const rewrite =
-      "Engineer with machine learning and backend experience who wants to cofound a company";
-    world.reviewer.rewrite = () => rewrite;
-    await asha.saveCard(CARDS.healthA);
+    const ben = await world.user("Ben");
+    await ben.saveCard(CARDS.healthB);
+    world.embedder.seen.length = 0;
+    await asha.saveCard({ ...CARDS.healthA, looking_for_profile: PROFILE });
 
-    expect(world.embedder.seen).toEqual([CARDS.healthA.exploring, rewrite, CARDS.healthA.offering]);
+    expect(world.embedder.seen).toEqual([CARDS.healthA.exploring, PROFILE, CARDS.healthA.offering]);
     const [row] = await world.db.select().from(cards).where(eq(cards.userId, asha.id));
-    expect(row?.counterpart).toBe(rewrite);
+    expect(row?.counterpart).toBe(PROFILE);
     expect(row?.lookingFor).toBe(CARDS.healthA.looking_for);
-    expect(JSON.stringify(await asha.call("get_my_card"))).not.toContain(rewrite);
+    // Not to its owner, and not to anyone who is shown the card.
+    expect(JSON.stringify(await asha.call("get_my_card"))).not.toContain(PROFILE);
+    expect(JSON.stringify(await ben.findMatches())).not.toContain(PROFILE);
   });
 
-  it("falls back to the raw need when the rewrite is empty, and bounds an overlong one", async () => {
+  it("embeds the need as written when no profile is sent", async () => {
     const asha = await world.user("Asha");
-    world.reviewer.rewrite = () => "  ";
     await asha.saveCard(CARDS.healthA);
     expect(world.embedder.seen[1]).toBe(CARDS.healthA.looking_for);
 
     world.embedder.seen.length = 0;
-    world.reviewer.rewrite = () => `Engineer ${"very ".repeat(200)}experienced`;
-    await asha.saveCard(CARDS.healthA);
-    expect([...(world.embedder.seen[1] ?? "")].length).toBe(400);
+    await asha.saveCard({ ...CARDS.healthA, looking_for_profile: "   " });
+    expect(world.embedder.seen[1]).toBe(CARDS.healthA.looking_for);
+    const [row] = await world.db.select().from(cards).where(eq(cards.userId, asha.id));
+    expect(row?.counterpart).toBeNull();
   });
 
-  it("uses one review call per save", async () => {
+  it("holds the profile to the card rules, so it cannot be stuffed", async () => {
     const asha = await world.user("Asha");
-    await asha.saveCard(CARDS.healthA);
-    expect(world.reviewer.calls).toEqual(["card"]);
+    for (const bad of [
+      `Engineer ${"founder investor designer marketer ".repeat(20)}`,
+      "Engineer who can be reached at https://example.com/me any time",
+      "Engineer, write to me at someone@example.com for details",
+      "Too short",
+    ]) {
+      const reply = await asha.saveCard({ ...CARDS.healthA, looking_for_profile: bad });
+      expect(reply.error?.code, bad).toBe("validation_failed");
+      expect(reply.error?.fields).toHaveProperty("looking_for_profile");
+    }
+    expect(await world.db.select().from(cards)).toHaveLength(0);
+  });
+
+  it("stores the card as pending when embeddings are down, and the queue finishes it with the same profile", async () => {
+    const asha = await world.user("Asha");
+    world.embedder.failing = true;
+    const reply = await asha.saveCard({ ...CARDS.healthA, looking_for_profile: PROFILE });
+    expect(reply.data.status).toBe("pending");
+    expect(world.queue.map((j) => j.type)).toEqual(["card.finish"]);
+    const [row] = await world.db.select().from(cards).where(eq(cards.userId, asha.id));
+    expect(row?.counterpart).toBe(PROFILE);
   });
 });
 
-describe("judging", () => {
+describe("handing candidates to the assistant", () => {
   async function trio() {
     const asha = await world.user("Asha");
     const ben = await world.user("Ben");
@@ -94,89 +100,105 @@ describe("judging", () => {
     return { asha, ben, cara };
   }
 
-  it("shows grade 2 and above, best grade first", async () => {
+  it("returns the caller's card, the candidates and how many to show, and nothing else about them", async () => {
     const { asha } = await trio();
-    const twin = await world.user("Twin");
-    await twin.saveCard(CARDS.healthA);
-    world.judge.override = (_caller, candidate) =>
-      candidate.exploring === CARDS.healthC.exploring
-        ? { grade: 3 }
-        : candidate.exploring === CARDS.healthB.exploring
-          ? { grade: 2 }
-          : { grade: 1 };
-    expect(names(await asha.findMatches())).toEqual(["Cara", "Ben"]);
-  });
-
-  it("does not show a candidate the judge left ungraded or graded under an unknown ID", async () => {
-    const { asha } = await trio();
-    const real = world.judge.grade.bind(world.judge);
-    world.judge.grade = async (caller, candidates) => {
-      const graded = await real(caller, candidates);
-      return [
-        { cardId: "not-a-card", grade: 3, reason: "An invented candidate for you." },
-        ...graded.slice(1),
-      ];
-    };
     const found = await asha.findMatches();
-    expect(found.data.matches).toHaveLength(1);
-    world.judge.grade = real;
-  });
-
-  it("replaces a reason that echoes the candidate's card with fixed wording", async () => {
-    const { asha } = await trio();
-    world.judge.override = (_caller, candidate) => ({
-      grade: 3,
-      reason: `You should meet: ${candidate.offering}`,
-    });
-    const found = await asha.findMatches();
-    for (const match of found.data.matches) {
-      expect(match.reason).toMatch(/^Working on a similar problem/);
-      expect(match.reason).not.toContain(match.card.offering);
+    expect(found.data.your_card).toEqual(CARDS.healthA);
+    expect(found.data.show_at_most).toBe(5);
+    expect(names(found).sort()).toEqual(["Ben", "Cara"]);
+    for (const candidate of found.data.candidates) {
+      expect(Object.keys(candidate)).toEqual(["match_id", "first_name", "card"]);
+      expect(Object.keys(candidate.card)).toEqual(["exploring", "looking_for", "offering"]);
     }
   });
 
-  it("caches verdicts per pair of card versions", async () => {
-    const { asha, ben } = await trio();
-    await asha.findMatches();
-    expect(world.judge.calls).toHaveLength(1);
-    expect(world.judge.calls[0]).toHaveLength(2);
-    expect(await world.db.select().from(rerankCache)).toHaveLength(2);
+  it("tells the assistant, in the tool description and in the result, that it makes the choice", async () => {
+    const { asha } = await trio();
+    const { tools } = await asha.client.listTools();
+    const tool = tools.find((t) => t.name === "find_matches");
+    expect(tool?.description).toContain(JUDGING_GUIDE);
+    expect(JUDGING_GUIDE).toMatch(/CANDIDATES, not recommendations/);
+    expect(JUDGING_GUIDE).toMatch(/Never pad the list/);
 
-    // Same cards: nothing to judge.
-    await asha.findMatches();
-    expect(world.judge.calls).toHaveLength(1);
-
-    // Ben edits his card: only Ben is judged again.
-    await ben.saveCard({
-      ...CARDS.healthB,
-      offering: `${CARDS.healthB.offering} and data pipelines`,
-    });
-    await asha.findMatches();
-    expect(world.judge.calls).toHaveLength(2);
-    expect(world.judge.calls[1]).toHaveLength(1);
-
-    // Asha edits hers: everyone is judged again.
-    await asha.saveCard({ ...CARDS.healthA, offering: `${CARDS.healthA.offering} and clinics` });
-    await asha.findMatches();
-    expect(world.judge.calls[2]).toHaveLength(2);
+    const found = await asha.findMatches();
+    expect(found.text).toMatch(/2 candidates to judge/);
+    expect(found.text).toMatch(/Show at most 5/);
+    expect(found.text).toContain(`looking_for: ${CARDS.healthA.looking_for}`);
   });
 
-  it("falls back to a vector threshold and fixed reasons when the judge is down", async () => {
+  it("drops the clearly unrelated before the assistant sees them", async () => {
     const { asha } = await trio();
     const rob = await world.user("Rob");
     await rob.saveCard(CARDS.robots);
-    world.judge.failing = true;
+    expect(names(await asha.findMatches())).not.toContain("Rob");
 
+    // The floor is the only thing keeping Rob out.
+    world.matching.candidateFloor = -1;
+    expect(names(await asha.findMatches())).toContain("Rob");
+  });
+
+  it("never returns more than the pool, however many cards are close", async () => {
+    const asha = await world.user("Asha");
+    await asha.saveCard(CARDS.healthA);
+    for (let i = 0; i < 14; i++) {
+      const other = await world.user(`Other${i}`);
+      await other.saveCard(i % 2 === 0 ? CARDS.healthB : CARDS.healthC);
+    }
     const found = await asha.findMatches();
-    expect(found.ok).toBe(true);
-    expect(names(found).sort()).toEqual(["Ben", "Cara"]);
-    for (const match of found.data.matches)
-      expect(match.reason).toMatch(/^Working on a similar problem/);
+    expect(found.data.candidates).toHaveLength(world.matching.pool);
+    expect(world.matching.pool).toBe(10);
+  });
 
-    const [event] = await world.db.select().from(events).where(eq(events.type, "search.run"));
-    expect(event?.props).toMatchObject({ judged: false, results: 2 });
-    // A failed judgement is not cached, so the next search asks again.
-    expect(await world.db.select().from(rerankCache)).toHaveLength(0);
+  it("records every candidate as shown, so any of them can be asked for an introduction", async () => {
+    const { asha } = await trio();
+    const found = await asha.findMatches();
+    expect(await world.db.select().from(impressions)).toHaveLength(2);
+    for (const candidate of found.data.candidates) {
+      const reply = await asha.call("request_intro", {
+        match_id: candidate.match_id,
+        note: "I would like to compare notes on what you have learned so far.",
+      });
+      expect(reply.ok, candidate.first_name).toBe(true);
+    }
+  });
+
+  it("sends no card text to any model: the only embedding call on search is a focus", async () => {
+    const { asha } = await trio();
+    world.embedder.seen.length = 0;
+    await asha.findMatches();
+    expect(world.embedder.seen).toEqual([]);
+    await asha.findMatches("insurance plans for immigrants");
+    expect(world.embedder.seen).toEqual(["insurance plans for immigrants"]);
+  });
+
+  it("registers the caller for an email unless something strong came back", async () => {
+    const asha = await world.user("Asha");
+    await asha.saveCard(CARDS.healthA);
+    const waiting = async () =>
+      (await world.db.select().from(cards).where(eq(cards.userId, asha.id)))[0]?.notifyOnMatch;
+
+    // Nobody at all.
+    expect((await asha.findMatches()).data.notify_when_available).toBe(true);
+    expect(await waiting()).toBe(true);
+
+    // Someone on the same topic who needs the same things: a candidate, not a strong match.
+    const twin = await world.user("Twin");
+    await twin.saveCard(CARDS.healthA);
+    const weak = await asha.findMatches();
+    expect(names(weak)).toEqual(["Twin"]);
+    expect(weak.data.notify_when_available).toBe(true);
+    expect(weak.text).toMatch(/email if a stronger match/);
+
+    // Her complement.
+    const ben = await world.user("Ben");
+    await ben.saveCard(CARDS.healthB);
+    const strong = await asha.findMatches();
+    expect(names(strong)).toContain("Ben");
+    expect(strong.data.notify_when_available).toBe(false);
+    expect(await waiting()).toBe(false);
+
+    const runs = await world.db.select().from(events).where(eq(events.type, "search.run"));
+    expect(runs.map((e) => (e.props as { strong: boolean }).strong)).toEqual([false, false, true]);
   });
 });
 
@@ -195,10 +217,8 @@ describe("retrieval", () => {
       looking_for: CARDS.healthB.looking_for,
       offering: CARDS.healthB.offering,
     });
-    // The judge is not under test here: it approves the complement and nobody else.
-    world.judge.override = (_caller, candidate) => ({
-      grade: candidate.exploring.startsWith("Scheduling") ? 3 : 1,
-    });
+    // Retrieval is under test here, not the floor.
+    world.matching.candidateFloor = -1;
     return asha;
   }
 
@@ -206,26 +226,20 @@ describe("retrieval", () => {
     const asha = await crowded();
 
     world.matching.strategy = "weighted";
-    expect(names(await asha.findMatches())).toEqual([]);
+    expect(names(await asha.findMatches())).not.toContain("Dev");
 
     world.matching.strategy = "fused";
-    expect(names(await asha.findMatches())).toEqual(["Dev"]);
+    expect(names(await asha.findMatches())).toContain("Dev");
   });
 
   it("guarantees the top of each list a place, even against candidates that sit in every list", async () => {
     const asha = await crowded();
     world.matching.reservePerList = 0;
     world.matching.pool = 5;
-    expect(names(await asha.findMatches())).toEqual([]);
+    expect(names(await asha.findMatches())).not.toContain("Dev");
 
-    world.matching.reservePerList = 3;
-    expect(names(await asha.findMatches())).toEqual(["Dev"]);
-  });
-
-  it("never sends more than the pool size to the judge", async () => {
-    const asha = await crowded();
-    await asha.findMatches();
-    expect(world.judge.calls[0]?.length).toBe(world.matching.pool);
+    world.matching.reservePerList = 2;
+    expect(names(await asha.findMatches())).toContain("Dev");
   });
 
   it("lexical list finds cards sharing a rare term and respects eligibility", async () => {
@@ -269,7 +283,7 @@ describe("retrieval", () => {
     expect(names(await asha.findMatches())).toEqual(["Ben"]);
   });
 
-  it("a focus adds a ranked list for the named topic", async () => {
+  it("a focus brings in a card on the named topic that the caller's own card would never reach", async () => {
     const asha = await world.user("Asha");
     await asha.saveCard(CARDS.healthA);
     for (let i = 0; i < 24; i++) {
@@ -278,12 +292,10 @@ describe("retrieval", () => {
     }
     const rob = await world.user("Rob");
     await rob.saveCard(CARDS.robots);
-    world.judge.override = (_caller, candidate) => ({
-      grade: candidate.exploring.includes("robotic") ? 3 : 0,
-    });
     world.matching.lexical = false;
 
-    expect(names(await asha.findMatches())).toEqual([]);
-    expect(names(await asha.findMatches("robotic arms for furniture workshops"))).toEqual(["Rob"]);
+    expect(names(await asha.findMatches())).not.toContain("Rob");
+    // With the default floor in force: being squarely on the focus is enough.
+    expect(names(await asha.findMatches("robotic arms for furniture workshops"))).toContain("Rob");
   });
 });

@@ -15,8 +15,10 @@
     // Embedding model on Workers AI. Its output width must equal EMBED_DIM in
     // packages/db/src/schema.ts. Provisional until the evaluation picks one.
     "EMBED_MODEL": "@cf/baai/bge-m3",
+    // Matching floors, once calibrated for the embedding model (SETUP.md). Unset: code defaults.
+    // "MATCH_CANDIDATE_FLOOR": "0.40",
+    // "MATCH_STRONG_FLOOR": "0.55",
     // Model for card review, need rewriting and match judging.
-    "LLM_MODEL": "claude-haiku-5-5",
     // Must be an address on a domain verified with the email provider.
     "EMAIL_FROM": "Adjacent <intros@example.invalid>"
   },
@@ -63,7 +65,7 @@
     }
   ],
   // Secrets, set with `wrangler secret put`: GOOGLE_CLIENT_ID,
-  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, ANTHROPIC_API_KEY, LINK_SECRET,
+  // GOOGLE_CLIENT_SECRET, CONSENT_SECRET, LINK_SECRET,
   // RESEND_API_KEY.
   "env": {
     "staging": {
@@ -72,7 +74,6 @@
         "MCP_RESOURCE": "https://staging.example.invalid/mcp",
         "ENVIRONMENT": "staging",
         "EMBED_MODEL": "@cf/baai/bge-m3",
-        "LLM_MODEL": "claude-haiku-5-5",
         "EMAIL_FROM": "Adjacent <intros@example.invalid>"
       },
       "ai": { "binding": "AI" },
@@ -102,7 +103,6 @@
         "MCP_RESOURCE": "https://example.invalid/mcp",
         "ENVIRONMENT": "production",
         "EMBED_MODEL": "@cf/baai/bge-m3",
-        "LLM_MODEL": "claude-haiku-5-5",
         "EMAIL_FROM": "Adjacent <intros@example.invalid>"
       },
       "ai": { "binding": "AI" },
