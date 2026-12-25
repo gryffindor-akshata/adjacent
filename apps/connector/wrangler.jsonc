@@ -71,7 +71,7 @@
     "staging": {
       "name": "adjacent-connector-staging",
       "vars": {
-        "MCP_RESOURCE": "https://staging.example.invalid/mcp",
+        "MCP_RESOURCE": "https://adjacent-connector-staging.adjacent-dev.workers.dev/mcp",
         "ENVIRONMENT": "staging",
         "EMBED_MODEL": "@cf/baai/bge-m3",
         "EMAIL_FROM": "Adjacent <intros@example.invalid>"
@@ -94,8 +94,8 @@
         { "name": "USER_LIMITER", "namespace_id": "9201", "simple": { "limit": 60, "period": 60 } },
         { "name": "IP_LIMITER", "namespace_id": "9202", "simple": { "limit": 30, "period": 60 } }
       ],
-      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_STAGING_KV_ID" }],
-      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "REPLACE_WITH_STAGING_HYPERDRIVE_ID" }]
+      "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "1805e2949e5846bf9025a8eb45216480" }],
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "755d28905713403ea70e4949690ff655" }]
     },
     "production": {
       "name": "adjacent-connector",
