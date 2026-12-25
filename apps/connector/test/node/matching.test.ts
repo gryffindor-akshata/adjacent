@@ -126,15 +126,35 @@ describe("handing candidates to the assistant", () => {
     expect(found.text).toContain(`looking_for: ${CARDS.healthA.looking_for}`);
   });
 
-  it("drops the clearly unrelated before the assistant sees them", async () => {
+  it("returns everyone in the pool by default, and leaves the rejecting to the assistant", async () => {
     const { asha } = await trio();
     const rob = await world.user("Rob");
     await rob.saveCard(CARDS.robots);
-    expect(names(await asha.findMatches())).not.toContain("Rob");
+    expect(world.matching.candidateFloor).toBe(0);
+    expect(names(await asha.findMatches()).sort()).toEqual(["Ben", "Cara", "Rob"]);
+  });
 
-    // The floor is the only thing keeping Rob out.
-    world.matching.candidateFloor = -1;
-    expect(names(await asha.findMatches())).toContain("Rob");
+  it("with a floor set, drops only cards with nothing in common on any signal", async () => {
+    const { asha } = await trio();
+    const rob = await world.user("Rob");
+    await rob.saveCard(CARDS.robots);
+    // Another field entirely, but he offers what she needs and needs what she offers.
+    const dev = await world.user("Dev");
+    await dev.saveCard({
+      exploring: "Scheduling software for independent veterinary clinics in rural towns",
+      looking_for: CARDS.healthB.looking_for,
+      offering: CARDS.healthB.offering,
+    });
+    // Same idea as hers, nothing to give her: topic alone carries the card.
+    const twin = await world.user("Twin");
+    await twin.saveCard(CARDS.healthA);
+
+    world.matching.candidateFloor = 0.4;
+    const kept = names(await asha.findMatches());
+    expect(kept).toContain("Dev");
+    expect(kept).toContain("Twin");
+    expect(kept).toContain("Ben");
+    expect(kept).not.toContain("Rob");
   });
 
   it("never returns more than the pool, however many cards are close", async () => {
@@ -217,8 +237,6 @@ describe("retrieval", () => {
       looking_for: CARDS.healthB.looking_for,
       offering: CARDS.healthB.offering,
     });
-    // Retrieval is under test here, not the floor.
-    world.matching.candidateFloor = -1;
     return asha;
   }
 
@@ -295,7 +313,9 @@ describe("retrieval", () => {
     world.matching.lexical = false;
 
     expect(names(await asha.findMatches())).not.toContain("Rob");
-    // With the default floor in force: being squarely on the focus is enough.
+    // Even with a floor that her own card's signals would not clear for him.
+    world.matching.candidateFloor = 0.4;
+    expect(names(await asha.findMatches())).not.toContain("Rob");
     expect(names(await asha.findMatches("robotic arms for furniture workshops"))).toContain("Rob");
   });
 });

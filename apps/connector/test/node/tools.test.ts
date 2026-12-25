@@ -163,7 +163,8 @@ describe("cards", () => {
 });
 
 describe("find_matches", () => {
-  it("returns related founders and leaves out unrelated ones", async () => {
+  it("returns related founders and, with a floor set, leaves out unrelated ones", async () => {
+    world.matching.candidateFloor = 0.4;
     const { asha } = await pair();
     const cara = await world.user("Cara");
     const rob = await world.user("Rob");
@@ -185,13 +186,10 @@ describe("find_matches", () => {
     await asha.saveCard(CARDS.healthA);
     await rob.saveCard(CARDS.robots);
 
+    // Rob is returned for the assistant to reject, and Asha is still waiting for a real match.
     const found = await asha.findMatches();
-    expect(found.data).toEqual({
-      your_card: CARDS.healthA,
-      candidates: [],
-      show_at_most: 5,
-      notify_when_available: true,
-    });
+    expect(found.data.candidates.map((c) => c.first_name)).toEqual(["Rob"]);
+    expect(found.data.notify_when_available).toBe(true);
     const [card] = await world.db.select().from(cards).where(eq(cards.userId, asha.id));
     expect(card?.notifyOnMatch).toBe(true);
   });

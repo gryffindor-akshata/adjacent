@@ -57,18 +57,18 @@ const VARIANTS: Variant[] = [
   { name: "fused, dense only", matching: { lexical: false } },
   { name: "fused + lexical (default)", matching: {} },
   { name: "  pool 10", matching: { pool: 10, reservePerList: 2 } },
-  // Calibration. The floors are absolute similarities, so the right values
-  // depend on the embedding model. Pick the candidate floor where recall is
-  // still near the "no floor" row and "shown|none" has dropped; pick the strong
-  // floor where "wait|none" is high and "wait|mutual" is low.
-  { name: "  no floor", matching: { candidateFloor: -1 } },
-  ...[0.2, 0.3, 0.4, 0.5, 0.6].map((f) => ({
+  // Calibration. The candidate floor is off by default. Both floors are absolute
+  // similarities, so the right values depend on the embedding model. Pick the
+  // highest candidate floor whose recall is still close to the default row and
+  // whose "shown|none" has dropped; pick the strong floor where "wait|none" is
+  // high and "wait|mutual" is low.
+  ...[0.2, 0.3, 0.4, 0.5, 0.6, 0.7].map((f) => ({
     name: `  candidate floor ${f.toFixed(2)}`,
     matching: { candidateFloor: f },
   })),
   ...[0.3, 0.4, 0.5, 0.6, 0.7].map((f) => ({
     name: `  strong floor ${f.toFixed(2)}`,
-    matching: { candidateFloor: -1, strongFloor: f },
+    matching: { strongFloor: f },
   })),
 ];
 

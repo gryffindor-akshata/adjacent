@@ -482,7 +482,7 @@ revocation fails nothing is deleted.
 ## 7. Matching
 
 Two parties, two jobs. **The server retrieves**: it finds the cards nearest the caller's on
-several signals and drops the clearly unrelated. **The caller's assistant judges**: it reads
+several signals. **The caller's assistant judges**: it reads
 those candidates against the caller's card, picks at most five and says why. No language
 model runs on the server, so a search costs the operator one round of SQL and, with a focus,
 one embedding.
@@ -490,7 +490,7 @@ one embedding.
 ```
 save_card    assistant writes looking_for_profile ─▶ validate ─▶ embed 3 texts ─▶ cards row
 find_matches ─▶ 4 to 6 ranked lists (SQL, filtered) ─▶ rank fusion + reserved places ─▶ 20
-             ─▶ drop below the candidate floor ─▶ candidates + your_card + judging guide
+             ─▶ (optional candidate floor) ─▶ candidates + your_card + judging guide
 assistant    reads candidates against your_card ─▶ shows up to 5 with its own reasons
 ```
 
@@ -544,21 +544,27 @@ caller's exact topic with nothing to offer, and one complement in a neighbouring
 
 **Pool: 20.** Chosen for recall (founder's decision): on the offline set, with no floor, a
 pool of 10 reached 79% of the people worth meeting and a pool of 20 reached 91% (section
-7.6). The pool only helps once the candidate floor stops cutting first. The cost is exposure: every candidate is a stranger's card handed to the
+7.6). The cost is exposure: every candidate is a stranger's card handed to the
 caller's assistant, twenty per search and up to 30 searches a day, and four times as much
 untrusted text in the chat as the five a server-side judge used to release.
 
-**Candidate floor.** A candidate whose weighted similarity
-(`0.5·topic + 0.25·they offer + 0.25·they need`) is below `candidateFloor` (0.40) is not
-returned. This is the only thing that stops a small network from returning twenty unrelated
-cards to every search. Two exceptions: a pair suggested by hand, and, when a focus is given,
-a card whose topic is squarely on the focus.
+**Candidate floor: off by default.** With `candidateFloor` at 0 the top 20 by rank are
+returned and the assistant does all the rejecting. That maximises recall, which the founder
+chose over exposure, and it is the safe setting while the floor is uncalibrated: a floor that
+is too high loses matches silently.
 
-**The floor is an absolute cosine similarity, so its right value depends on the embedding
-model, and 0.40 is a guess.** Too high silently loses good candidates; too low returns
-everything. `MATCH_CANDIDATE_FLOOR` and `MATCH_STRONG_FLOOR` override the defaults per
-environment, and the evaluation prints a calibration sweep (section 7.6). Calibrating on the
-real model is a required step before trusting search (`SETUP.md`).
+When set, the floor tests a candidate's **strongest single signal** (topic, their offer
+against my need, their need against my offer), not the weighted sum. A card is dropped only
+when it has nothing in common with the caller on any signal. The weighted sum was tried first
+and was wrong: it gives half its weight to topic, so it dropped complements from another
+field (strong on both needs, weak on topic), which are the candidates the separate ranked
+lists and reserved places exist to keep. Two exceptions pass regardless: a pair suggested by
+hand, and, when a focus is given, a card whose topic is squarely on the focus.
+
+**Any floor is an absolute cosine similarity, so its right value depends on the embedding
+model.** `MATCH_CANDIDATE_FLOOR` and `MATCH_STRONG_FLOOR` set them per environment, and the
+evaluation prints a calibration sweep (section 7.6). Raise the candidate floor only after
+calibrating on the real model (`SETUP.md`).
 
 **Lexical list.** The caller's terms come from `exploring` and `looking_for`; the candidate's
 from a generated `tsvector` over `exploring` and `offering`, with a GIN index. Terms are OR-ed.
@@ -653,23 +659,27 @@ The last rows are a calibration sweep over both floors.
 
 **Offline result** (word-overlap stand-in embedder). This checks the plumbing only:
 
-| Configuration             | recall | mutual | precis | ceiling | shown | shown, none | wait, mutual |
-| ------------------------- | ------ | ------ | ------ | ------- | ----- | ----------- | ------------ |
-| fused + lexical (default) | 50%    | 70%    | 100%   | 64%     | 1.5   | 0.0         | 95%          |
-| no floor                  | 91%    | 100%   | 14%    | 95%     | 20.0  | 20.0        | 95%          |
-| candidate floor 0.20      | 67%    | 100%   | 96%    | 82%     | 2.0   | 0.0         | 95%          |
-| strong floor 0.30         | 93%    | 100%   | 15%    | 96%     | 20.0  | 20.0        | 20%          |
+| Configuration                  | recall | mutual | precis | ceiling | shown | shown, none | wait, mutual |
+| ------------------------------ | ------ | ------ | ------ | ------- | ----- | ----------- | ------------ |
+| default: pool 20, floor off    | 88%    | 100%   | 14%    | 94%     | 20.0  | 20.0        | 95%          |
+| pool 10, floor off             | 81%    | 100%   | 26%    | 90%     | 10.0  | 10.0        | 95%          |
+| floor 0.40 on strongest signal | 77%    | 100%   | 96%    | 87%     | 2.3   | 0.0         | 95%          |
+| floor 0.40 on the weighted sum | 50%    | 70%    | 100%   | 64%     | 1.5   | 0.0         | 95%          |
+| strong floor 0.40              | 93%    | 100%   | 15%    | 96%     | 20.0  | 20.0        | 20%          |
 
-**Read this as a warning, not a result.**
+**What this does and does not show.**
 
-- With this stand-in the default floors are badly wrong: the candidate floor throws away
-  half the good candidates, and the strong floor leaves 95% of callers "waiting" while a
-  mutual match sits in their results. A real embedding model produces a different similarity
-  scale, on which the same numbers may instead let everything through. Either way the
-  defaults are uncalibrated.
-- **The floor, not the pool, limits recall here.** With the default floor recall is 50%
-  whether the pool is 10 or 20. With no floor, a pool of 20 reaches 91% (10 reached 79%),
-  and then every search returns twenty cards, including when nobody is worth meeting.
+- **Which score the floor tests matters more than its value.** At 0.40 the weighted sum kept
+  half the good candidates; the strongest single signal kept 77% and every mutual match,
+  while still returning nothing when nobody is worth meeting. (The weighted-sum row is from
+  the run before the rule was changed.)
+- The default returns twenty cards to every search, 14% of them worth showing, including when
+  nobody is. All of the precision is the assistant's to supply.
+- Recall with the floor off moves a few points between runs (88% to 93%): ties in rank are
+  broken by card ID, and IDs are generated per run.
+- The strong floor of 0.55 leaves 95% of callers "waiting" while a mutual match sits in
+  their results. On this stand-in it is far too high. A real embedding model has a different
+  similarity scale, so both floors need calibrating there, not here.
 - The set is templated and too easy to separate embedding models.
 - **Not measured at all:** the assistant's choice among candidates, and the effect of the
   assistant-written profile. Both happen in someone else's model. Measuring them means
@@ -677,8 +687,10 @@ The last rows are a calibration sweep over both floors.
 
 ### 7.7 Not built, or known weak
 
-- **Floors** are guesses until calibrated (above). This is the most likely cause of bad
-  search on first deploy.
+- **The strong floor** is a guess until calibrated (above), so new-match emails and the
+  "waiting" flag will misfire in one direction or the other at first.
+- **No candidate floor by default**, so a client that lists everything instead of judging
+  shows users twenty poor matches.
 - **Exposure.** Nothing varies results between searches: no freshness, no diversity, no
   down-weighting of people already shown.
 - **No feedback from the judge.** Which candidates an assistant showed is unknown; only an

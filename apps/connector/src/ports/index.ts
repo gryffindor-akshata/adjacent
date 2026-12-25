@@ -41,9 +41,11 @@ export type MatchingConfig = {
    */
   reservePerList: number;
   /**
-   * Weighted similarity below which a candidate is not returned at all. It only
-   * removes the clearly unrelated; the assistant judges the rest. The right
-   * value depends on the embedding model: tune it on real cards.
+   * A candidate is not returned when its strongest signal (topic, their offer
+   * against my need, their need against my offer) is below this. 0 means off:
+   * the top `pool` by rank are returned and the assistant does all the
+   * rejecting. Off by default, because the right value depends on the embedding
+   * model and a wrong one silently loses matches. Calibrate before raising it.
    */
   candidateFloor: number;
   /**
@@ -63,7 +65,7 @@ export const DEFAULT_MATCHING: MatchingConfig = {
   listSize: 20,
   pool: 20,
   reservePerList: 3,
-  candidateFloor: 0.4,
+  candidateFloor: 0,
   strongFloor: 0.55,
   maxShown: 5,
 };

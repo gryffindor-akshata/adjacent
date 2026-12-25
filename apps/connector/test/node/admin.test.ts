@@ -254,9 +254,9 @@ describe("matching two founders by hand", () => {
 
   it("makes each appear in the other's search with the admin's reason, and emails both", async () => {
     const { asha, rob, a, b } = await strangers();
-    expect((await asha.findMatches()).data.candidates.map((m) => m.first_name)).not.toContain(
-      "Rob",
-    );
+    const before = (await asha.findMatches()).data.candidates;
+    expect(before[0]?.first_name).not.toBe("Rob");
+    expect(before.every((c) => c.team_note === undefined)).toBe(true);
 
     const response = await post("/admin/match", { card_a: a, card_b: b, reason: REASON });
     expect(decodeURIComponent(response?.headers.get("location") ?? "")).toContain(
@@ -288,9 +288,10 @@ describe("matching two founders by hand", () => {
       ...CARDS.robots,
       offering: "Firmware development skills and a small machine shop",
     });
-    expect((await asha.findMatches()).data.candidates.map((m) => m.first_name)).not.toContain(
-      "Rob",
-    );
+    // He may still be returned as an ordinary candidate, but no longer as a suggestion.
+    const after = (await asha.findMatches()).data.candidates;
+    expect(after.every((c) => c.team_note === undefined)).toBe(true);
+    expect(after[0]?.first_name).not.toBe("Rob");
   });
 
   it("refuses a reason with markup or links, the same card twice, and cards that are not live", async () => {

@@ -194,9 +194,14 @@ pnpm --filter @adjacent/connector deploy:staging
 
 ## Calibrate the matching floors
 
-**Do this before judging search quality.** Two numbers decide which cards are returned and
-who gets a new-match email, and both are absolute similarities whose right value depends on
-the embedding model (DESIGN.md sections 7.2 and 7.4). The defaults are guesses.
+Two numbers shape matching, and both are absolute similarities whose right value depends on
+the embedding model (DESIGN.md sections 7.2 and 7.4):
+
+- **Candidate floor**, off by default (0). Every search returns the top 20 cards by rank and
+  the assistant rejects the poor ones. Leave it off for the first test group.
+- **Strong floor**, 0.55 by default. Decides who is marked as still waiting for a better
+  match and when a new card triggers the new-match email. **This one is a guess and needs
+  setting.**
 
 ```sh
 EMBED_BASE_URL=https://…/v1 EMBED_API_KEY=… EMBED_MODEL=<the Worker's model> \
@@ -205,14 +210,14 @@ pnpm --filter @adjacent/connector eval
 
 In the sweep at the bottom of the output:
 
-- **Candidate floor:** pick the highest value whose `recall` is still close to the "no
-  floor" row. `shown|none` should have dropped well below 20.
 - **Strong floor:** pick the value where `wait|none` is near 100% and `wait|mutual` is low.
+- **Candidate floor**, when you want one: pick the highest value whose `recall` is still
+  close to the default row. `shown|none` should have dropped well below 20.
 
-Set them as `MATCH_CANDIDATE_FLOOR` and `MATCH_STRONG_FLOOR` under `vars` in
+Set them as `MATCH_STRONG_FLOOR` and `MATCH_CANDIDATE_FLOOR` under `vars` in
 `wrangler.jsonc` for each environment, and redeploy. The evaluation cards are synthetic, so
-treat the result as a starting point and adjust once real cards exist: if friends see
-obviously unrelated people, raise the candidate floor; if they see nobody, lower it.
+treat the result as a starting point. Turn the candidate floor on if friends' assistants
+show obviously unrelated people.
 
 ## Demo founders
 

@@ -32,6 +32,19 @@ export function reciprocalRankFusion(lists: string[][], k = 60): string[] {
 }
 
 /**
+ * The strongest of the three signals. The candidate floor tests this, not the
+ * weighted sum: a card is dropped only when it has nothing in common with the
+ * caller on any signal. The weighted sum would also drop a complement from
+ * another field (strong on both needs, weak on topic), which is exactly the
+ * candidate the separate ranked lists exist to keep.
+ */
+export function bestSignal(
+  parts: Pick<Candidate, "topic" | "callerNeeds" | "candidateNeeds">,
+): number {
+  return Math.max(parts.topic, parts.callerNeeds, parts.candidateNeeds);
+}
+
+/**
  * A match worth an email without anyone reading the cards: close overall, and
  * at least one of the two has what the other is looking for. The second test
  * matters because two people doing the very same thing score well on topic

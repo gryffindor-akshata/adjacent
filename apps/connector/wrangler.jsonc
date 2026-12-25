@@ -16,7 +16,7 @@
     // packages/db/src/schema.ts. Provisional until the evaluation picks one.
     "EMBED_MODEL": "@cf/baai/bge-m3",
     // Matching floors, once calibrated for the embedding model (SETUP.md). Unset: code defaults.
-    // "MATCH_CANDIDATE_FLOOR": "0.40",
+    // "MATCH_CANDIDATE_FLOOR": "0",
     // "MATCH_STRONG_FLOOR": "0.55",
     // Model for card review, need rewriting and match judging.
     // Must be an address on a domain verified with the email provider.

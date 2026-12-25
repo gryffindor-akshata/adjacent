@@ -38,7 +38,6 @@ describe("demo data", () => {
 
     // A real user's search reaches the demo founders. Which of them is worth
     // an introduction is the assistant's call, not this server's.
-    world.matching.candidateFloor = -1;
     const visitor = await world.user("Visitor");
     await visitor.saveCard(priya.card);
     const found = await visitor.findMatches();

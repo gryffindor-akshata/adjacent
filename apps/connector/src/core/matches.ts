@@ -3,7 +3,7 @@ import { cards, impressions, rerankCache } from "@adjacent/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { toExternalId, uuidv7 } from "../ids";
 import { retrieveCandidates } from "../matching/retrieve";
-import { isStrong } from "../matching/score";
+import { bestSignal, isStrong } from "../matching/score";
 import type { Deps } from "../ports";
 import { FOCUS, validateText } from "../safety/validate";
 import { ToolError } from "./errors";
@@ -103,7 +103,7 @@ export async function findMatches(
     // A named focus is an explicit request: a card squarely on that topic is
     // worth judging even when it has little to do with the caller's own card.
     const onFocus = (candidate.focus ?? -1) >= strongFloor;
-    return candidate.score >= candidateFloor || onFocus ? [candidate] : [];
+    return bestSignal(candidate) >= candidateFloor || onFocus ? [candidate] : [];
   });
   // Hand-made suggestions lead; everything else keeps its retrieval order.
   kept.sort((a, b) => Number(b.teamNote !== undefined) - Number(a.teamNote !== undefined));

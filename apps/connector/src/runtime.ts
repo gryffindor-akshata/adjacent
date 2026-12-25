@@ -116,7 +116,7 @@ function queueJobs(env: Env): Jobs {
 function matchingConfig(env: Env): MatchingConfig {
   const floor = (raw: string | undefined, fallback: number) => {
     const value = Number(raw);
-    return raw !== undefined && raw !== "" && Number.isFinite(value) && value >= -1 && value <= 1
+    return raw !== undefined && raw !== "" && Number.isFinite(value) && value >= 0 && value <= 1
       ? value
       : fallback;
   };
