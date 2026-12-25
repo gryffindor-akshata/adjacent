@@ -52,7 +52,7 @@ the contracts.
 | `get_my_card`      | read-only                    |                                                                                                            |
 | `save_card`        | write                        | Publishes user-approved text to other users. Also takes one assistant-written line used only for matching. |
 | `set_card_status`  | write                        | Pause, resume, renew.                                                                                      |
-| `find_matches`     | read-only                    | Returns up to 10 candidates for the assistant to judge. Other users' text, delimited and marked untrusted. |
+| `find_matches`     | read-only                    | Returns up to 20 candidates for the assistant to judge. Other users' text, delimited and marked untrusted. |
 | `request_intro`    | write, reaches a third party | Sends one email to another user. Five a week.                                                              |
 | `list_intros`      | read-only                    |                                                                                                            |
 | `respond_to_intro` | write                        | Accepting shares the caller's name and email with one person.                                              |

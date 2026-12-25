@@ -56,7 +56,7 @@ const VARIANTS: Variant[] = [
   { name: "weighted sum (baseline)", matching: { strategy: "weighted" } },
   { name: "fused, dense only", matching: { lexical: false } },
   { name: "fused + lexical (default)", matching: {} },
-  { name: "  pool 20", matching: { pool: 20, reservePerList: 3 } },
+  { name: "  pool 10", matching: { pool: 10, reservePerList: 2 } },
   // Calibration. The floors are absolute similarities, so the right values
   // depend on the embedding model. Pick the candidate floor where recall is
   // still near the "no floor" row and "shown|none" has dropped; pick the strong

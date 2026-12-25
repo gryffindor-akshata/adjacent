@@ -154,7 +154,7 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
 
 - Title: "Find people working on something similar". `readOnlyHint: true`,
   `openWorldHint: false`.
-- Description: "Return up to 10 candidate founders whose cards are nearest the caller's
+- Description: "Return up to 20 candidate founders whose cards are nearest the caller's
   active card. Requires an active card." followed by the judging guide (section 7.3) and the
   untrusted-text warning. The exact text is `JUDGING_GUIDE` in `src/mcp/tools/matches.ts`.
 - Input: `{ focus?: string }` (up to 280 characters; narrows the search without changing the
@@ -178,7 +178,7 @@ normalisation, plain text, no URLs, no email addresses, no phone numbers, no lin
   introduction would help both people, and writes the reason for each. The text block repeats
   that instruction, because some clients read only the text.
 - Side effect: records an impression per returned candidate (required by `request_intro`,
-  so any of the ten can be asked) and sets or clears the caller's "tell me when a stronger
+  so any of the twenty can be asked) and sets or clears the caller's "tell me when a stronger
   match appears" flag. Both are internal bookkeeping, so the tool is still declared read-only.
 - Errors: `no_card`, `card_pending`, `card_paused`, `card_expired`, `card_rejected`,
   `validation_failed` (bad `focus`), `rate_limited` (30 searches per day).
@@ -489,7 +489,7 @@ one embedding.
 
 ```
 save_card    assistant writes looking_for_profile ─▶ validate ─▶ embed 3 texts ─▶ cards row
-find_matches ─▶ 4 to 6 ranked lists (SQL, filtered) ─▶ rank fusion + reserved places ─▶ 10
+find_matches ─▶ 4 to 6 ranked lists (SQL, filtered) ─▶ rank fusion + reserved places ─▶ 20
              ─▶ drop below the candidate floor ─▶ candidates + your_card + judging guide
 assistant    reads candidates against your_card ─▶ shows up to 5 with its own reasons
 ```
@@ -511,7 +511,7 @@ match my need" into an ordinary same-register similarity.
 - **It is user-controlled input that steers retrieval.** A user or their assistant could
   write it to appear in more searches. It is held to the card-field rules (280 characters, no
   links, contact details or markup), it only affects one of the lists, and what it wins is a
-  place among ten candidates that another person's assistant then reads against the real
+  place among twenty candidates that another person's assistant then reads against the real
   card. That bounds the damage; it does not prevent it.
 - Different assistants will write it differently. Whether that hurts, and whether the rewrite
   helps at all, cannot be measured offline (section 7.6).
@@ -537,18 +537,20 @@ caller, and not already holding 10 pending requests.
 lists). Rank fusion needs no calibration between signals, so it survives a change of embedding
 model, and adding or removing a list needs no weight tuning.
 
-**Reserved places.** The top 2 of every list are guaranteed a place. Fusion alone favours a
+**Reserved places.** The top 3 of every list are guaranteed a place. Fusion alone favours a
 candidate that is middling in several lists over one that is outstanding in a single list,
 and the second kind is often the interesting match (a tested case: 24 founders on the
 caller's exact topic with nothing to offer, and one complement in a neighbouring field).
 
-**Pool: 10.** Every candidate returned is a stranger's card exposed to the caller, so the
-pool is the smallest that gives an assistant a fair chance of finding five. It was 20 when a
-server-side judge read the pool and showed five.
+**Pool: 20.** Chosen for recall (founder's decision): on the offline set, with no floor, a
+pool of 10 reached 79% of the people worth meeting and a pool of 20 reached 91% (section
+7.6). The pool only helps once the candidate floor stops cutting first. The cost is exposure: every candidate is a stranger's card handed to the
+caller's assistant, twenty per search and up to 30 searches a day, and four times as much
+untrusted text in the chat as the five a server-side judge used to release.
 
 **Candidate floor.** A candidate whose weighted similarity
 (`0.5·topic + 0.25·they offer + 0.25·they need`) is below `candidateFloor` (0.40) is not
-returned. This is the only thing that stops a small network from returning ten unrelated
+returned. This is the only thing that stops a small network from returning twenty unrelated
 cards to every search. Two exceptions: a pair suggested by hand, and, when a focus is given,
 a card whose topic is squarely on the focus.
 
@@ -590,13 +592,13 @@ It does not mention candidates it left out.
 What this gives up, compared with a judge on the server:
 
 - **No control over the judge.** Different assistants, and the same assistant on different
-  days, will choose differently. A weak or careless client may show all ten.
+  days, will choose differently. A weak or careless client may show all twenty.
 - **No server-side reason line**, so nothing to cache and nothing to sanitise. The reason is
   the assistant's own text to its own user.
-- **The caller's assistant reads ten strangers' cards**, not five. The untrusted-text
+- **The caller's assistant reads up to twenty strangers' cards**, not five. The untrusted-text
   handling (section 8.2) carries more weight.
 - **The server never learns which candidates were shown.** An impression is recorded for all
-  ten, so `request_intro` works for any of them, but the funnel can no longer separate
+  twenty, so `request_intro` works for any of them, but the funnel can no longer separate
   "retrieved" from "shown".
 
 ### 7.4 Strong matches and the new-match email
@@ -654,9 +656,9 @@ The last rows are a calibration sweep over both floors.
 | Configuration             | recall | mutual | precis | ceiling | shown | shown, none | wait, mutual |
 | ------------------------- | ------ | ------ | ------ | ------- | ----- | ----------- | ------------ |
 | fused + lexical (default) | 50%    | 70%    | 100%   | 64%     | 1.5   | 0.0         | 95%          |
-| no floor                  | 79%    | 100%   | 25%    | 89%     | 10.0  | 10.0        | 95%          |
-| candidate floor 0.20      | 67%    | 100%   | 99%    | 82%     | 1.9   | 0.0         | 95%          |
-| strong floor 0.40         | 80%    | 100%   | 25%    | 89%     | 10.0  | 10.0        | 20%          |
+| no floor                  | 91%    | 100%   | 14%    | 95%     | 20.0  | 20.0        | 95%          |
+| candidate floor 0.20      | 67%    | 100%   | 96%    | 82%     | 2.0   | 0.0         | 95%          |
+| strong floor 0.30         | 93%    | 100%   | 15%    | 96%     | 20.0  | 20.0        | 20%          |
 
 **Read this as a warning, not a result.**
 
@@ -665,8 +667,9 @@ The last rows are a calibration sweep over both floors.
   mutual match sits in their results. A real embedding model produces a different similarity
   scale, on which the same numbers may instead let everything through. Either way the
   defaults are uncalibrated.
-- Without a floor, a pool of 10 reaches 79% of good candidates here; the earlier pool of 20
-  reached 93%. That is the price of exposing fewer cards.
+- **The floor, not the pool, limits recall here.** With the default floor recall is 50%
+  whether the pool is 10 or 20. With no floor, a pool of 20 reaches 91% (10 reached 79%),
+  and then every search returns twenty cards, including when nobody is worth meeting.
 - The set is templated and too easy to separate embedding models.
 - **Not measured at all:** the assistant's choice among candidates, and the effect of the
   assistant-written profile. Both happen in someone else's model. Measuring them means
@@ -697,7 +700,7 @@ Applied in this order, in `safety/validate.ts`, before anything is stored:
 ### 8.2 Prompt injection
 
 Card text and notes from one user are shown in another user's assistant, and since section 7
-moved judging there, that assistant now reads up to ten cards per search. Controls:
+moved judging there, that assistant now reads up to twenty cards per search. Controls:
 
 - Validation above removes the usual carriers (links, hidden characters, markup).
 - Untrusted text appears only in `structuredContent` fields `card.*` and `note`, and in the
@@ -912,7 +915,7 @@ Two Vitest projects, because PGlite does not run inside the Workers runtime:
 | Three queue retries                                                | six, with backoff to 15 minutes                                                                                  | Covers a provider outage of about an hour.                                                                                                                                                                              |
 | `INTRO_LINK_SECRET`                                                | `LINK_SECRET`                                                                                                    | It signs feedback and unsubscribe links too.                                                                                                                                                                            |
 | Server-side model reviews cards, rewrites the need, judges matches | **no language model on the server**; the caller's assistant rewrites and judges; cards are checked by rules only | Decided by the founder after milestone 7: the product should carry no inference cost that grows with use. Costs: sections 7.3, 7.7 and 8.3.                                                                             |
-| Up to 5 matches with a server-written reason                       | up to 10 candidates; the assistant shows at most 5 and writes the reasons                                        | Follows from the row above.                                                                                                                                                                                             |
+| Up to 5 matches with a server-written reason                       | up to 20 candidates; the assistant shows at most 5 and writes the reasons                                        | Follows from the row above. Twenty, not ten, for recall.                                                                                                                                                                |
 | `rerank_cache` caches verdicts                                     | the table now holds only hand-made suggestions; the name is historical                                           | Renaming needs a migration for no behaviour change.                                                                                                                                                                     |
 
 ## 14. Review decisions and open questions
@@ -921,7 +924,7 @@ Decided:
 
 - A requester sees `declined` when an intro is declined.
 - Search results show the first name.
-- No language model on the server; ten candidates per search; rules-only card review.
+- No language model on the server; twenty candidates per search; rules-only card review.
 - Sign-in is Google only at launch.
 - The 90-day re-request window after a decline or expiry stays.
 

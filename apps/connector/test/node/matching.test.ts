@@ -140,13 +140,13 @@ describe("handing candidates to the assistant", () => {
   it("never returns more than the pool, however many cards are close", async () => {
     const asha = await world.user("Asha");
     await asha.saveCard(CARDS.healthA);
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 26; i++) {
       const other = await world.user(`Other${i}`);
       await other.saveCard(i % 2 === 0 ? CARDS.healthB : CARDS.healthC);
     }
     const found = await asha.findMatches();
     expect(found.data.candidates).toHaveLength(world.matching.pool);
-    expect(world.matching.pool).toBe(10);
+    expect(world.matching.pool).toBe(20);
   });
 
   it("records every candidate as shown, so any of them can be asked for an introduction", async () => {
@@ -238,7 +238,7 @@ describe("retrieval", () => {
     world.matching.pool = 5;
     expect(names(await asha.findMatches())).not.toContain("Dev");
 
-    world.matching.reservePerList = 2;
+    world.matching.reservePerList = 3;
     expect(names(await asha.findMatches())).toContain("Dev");
   });
 

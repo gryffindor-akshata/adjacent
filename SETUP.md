@@ -206,7 +206,7 @@ pnpm --filter @adjacent/connector eval
 In the sweep at the bottom of the output:
 
 - **Candidate floor:** pick the highest value whose `recall` is still close to the "no
-  floor" row. `shown|none` should have dropped well below 10.
+  floor" row. `shown|none` should have dropped well below 20.
 - **Strong floor:** pick the value where `wait|none` is near 100% and `wait|mutual` is low.
 
 Set them as `MATCH_CANDIDATE_FLOOR` and `MATCH_STRONG_FLOOR` under `vars` in
@@ -263,7 +263,7 @@ These paths are covered by tests with stand-ins and have not met the real servic
   shape. The default embedding model name and its 1024 width have not been exercised against
   the real service.
 - **How real assistants follow the tool contract.** Whether Claude and ChatGPT write a
-  sensible `looking_for_profile`, show it before saving, and actually filter ten candidates
+  sensible `looking_for_profile`, show it before saving, and actually filter twenty candidates
   down to the good ones instead of listing them all. No test can cover this; the staging
   checklist asks you to watch for it.
 - **Google's real endpoints.** Tests use a fake Google that signs its own tokens.

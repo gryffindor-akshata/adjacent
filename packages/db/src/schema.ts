@@ -73,7 +73,7 @@ export const cards = pgTable(
     exploring: text("exploring").notNull(),
     lookingFor: text("looking_for").notNull(),
     offering: text("offering").notNull(),
-    // `looking_for` rewritten by a model as a description of the person who
+    // `looking_for` rewritten by the owner's assistant as a description of the person who
     // would satisfy it, phrased like an `offering`. Never shown to anyone: it
     // exists so a need can be compared with other people's offers in the same
     // register. Null when the rewrite was unavailable and the raw text was embedded.
